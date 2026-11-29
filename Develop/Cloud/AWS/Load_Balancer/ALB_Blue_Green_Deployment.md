@@ -1,12 +1,14 @@
 ---
 title: ALB 기반 Blue/Green 무중단 배포
 tags: [aws, devops, cloud]
-updated: 2026-05-26
+updated: 2026-11-29
 ---
 
 # ALB 기반 Blue/Green 무중단 배포
 
-ALB로 무중단 배포를 한다는 건 결국 리스너가 어느 타겟그룹을 가리키느냐를 바꾸는 일이다. 새 버전을 띄운 타겟그룹을 미리 healthy 상태로 만들어 두고, 트래픽을 한 번에 또는 단계적으로 옮긴다. 옮기는 방식이 두 갈래다. 하나는 CodeDeploy가 두 타겟그룹 사이에서 리스너 default action을 통째로 스위칭하는 Blue/Green, 다른 하나는 한 리스너 규칙 안에서 두 타겟그룹에 가중치를 줘서 비율로 흘리는 Weighted Target Group 방식이다.
+ALB로 무중단 배포를 한다는 건 결국 리스너가 어느 타겟그룹을 가리키느냐를 바꾸는 일이다. 새 버전을 띄운 타겟그룹을 미리 healthy 상태로 만들어 두고, 트래픽을 한 번에 또는 단계적으로 옮긴다.
+
+옮기는 방식이 두 갈래다. 하나는 CodeDeploy가 두 타겟그룹 사이에서 리스너 default action을 통째로 스위칭하는 Blue/Green, 다른 하나는 한 리스너 규칙 안에서 두 타겟그룹에 가중치를 줘서 비율로 흘리는 Weighted Target Group 방식이다.
 
 운영하면서 이 둘을 섞어 쓰게 되는데, 함정은 거의 다 "새 타겟그룹이 healthy가 됐다고 ALB가 판단하는 시점"과 "옛 타겟에 붙어있던 in-flight 요청을 언제 끊느냐"에 몰려 있다. 아래는 실제로 깨졌던 지점들 위주로 정리했다.
 
@@ -23,9 +25,17 @@ Blue/G: TG-Blue [v1 v1 v1]  +  TG-Green [v2 v2 v2]   (TG 둘, 리스너가 통�
 
 첫째, 롤백 속도다. 롤링은 되돌리려면 다시 롤링을 돌려야 한다. 구 버전 이미지를 다시 배포하는 시간이 그대로 든다. Blue/Green은 리스너를 옛 타겟그룹으로 다시 가리키기만 하면 되니까 초 단위로 끝난다. 장애가 터졌을 때 이 차이가 결정적이다.
 
-둘째, 리소스 비용이다. Blue/Green은 배포 순간 두 버전의 태스크가 동시에 떠 있다. ECS 기준으로 잠깐이지만 태스크 수가 두 배가 된다. Fargate면 그 시간만큼 vCPU/메모리 요금이 추가로 나간다. 롤링은 minimumHealthyPercent를 100 미만으로 잡으면 추가 용량 없이도 돌아간다. 상시 부하가 높고 마진이 빠듯한 클러스터에서 Blue/Green을 돌리면 배포 때마다 일시적으로 용량이 모자라 ECS가 태스크 배치를 못 하는 일이 생긴다.
+둘째, 리소스 비용이다. Blue/Green은 배포 순간 두 버전의 태스크가 동시에 떠 있다.
 
-셋째, 버전 혼재 여부다. 롤링은 배포 중간에 v1과 v2가 같은 시점에 요청을 받는다. DB 스키마를 바꾸는 배포라면 v1과 v2가 동시에 같은 테이블을 건드려도 깨지지 않게 마이그레이션을 backward-compatible하게 짜야 한다. Blue/Green도 전환 직전엔 두 버전이 떠 있긴 하지만, production 트래픽은 한쪽만 받으므로 혼재 시간이 짧다. 다만 카나리(Weighted)로 가면 다시 혼재가 길어진다는 걸 잊으면 안 된다.
+ECS 기준으로 잠깐이지만 태스크 수가 두 배가 된다. Fargate면 그 시간만큼 vCPU/메모리 요금이 추가로 나간다.
+
+롤링은 minimumHealthyPercent를 100 미만으로 잡으면 추가 용량 없이도 돌아간다. 상시 부하가 높고 마진이 빠듯한 클러스터에서 Blue/Green을 돌리면 배포 때마다 일시적으로 용량이 모자라 ECS가 태스크 배치를 못 하는 일이 생긴다.
+
+셋째, 버전 혼재 여부다. 롤링은 배포 중간에 v1과 v2가 같은 시점에 요청을 받는다.
+
+DB 스키마를 바꾸는 배포라면 v1과 v2가 동시에 같은 테이블을 건드려도 깨지지 않게 마이그레이션을 backward-compatible하게 짜야 한다.
+
+Blue/Green도 전환 직전엔 두 버전이 떠 있긴 하지만, production 트래픽은 한쪽만 받으므로 혼재 시간이 짧다. 다만 카나리(Weighted)로 가면 다시 혼재가 길어진다는 걸 잊으면 안 된다.
 
 ## CodeDeploy ECS Blue/Green 구조
 
@@ -46,9 +56,15 @@ CodeDeploy로 ECS Blue/Green을 하면 ALB 쪽에 타겟그룹 두 개와 리스
 6. termination wait 시간만큼 tg-blue(구 버전) 유지 → 이후 구 태스크셋 종료
 ```
 
-4번의 traffic rerouting이 핵심이다. CodeDeploy 배포 설정(deployment config)에서 `CodeDeployDefault.ECSAllAtOnce`를 쓰면 production listener가 한 번에 green으로 넘어간다. `ECSLinear`나 `ECSCanary`를 쓰면 단계적으로 넘어가는데, 이건 CodeDeploy가 내부적으로 리스너의 forward action 가중치를 조절해서 처리한다. 즉 Weighted Target Group을 CodeDeploy가 대신 굴려주는 셈이다.
+4번의 traffic rerouting이 핵심이다. CodeDeploy 배포 설정(deployment config)에서 `CodeDeployDefault.ECSAllAtOnce`를 쓰면 production listener가 한 번에 green으로 넘어간다.
 
-6번의 **termination wait**(`terminationWaitTimeInMinutes`)이 실무에서 자주 짧게 잡혀 사고가 난다. 트래픽을 green으로 다 넘긴 뒤에도 구 버전 태스크를 바로 죽이지 않고 일정 시간 살려두는 구간이다. 이 시간 동안은 production listener를 다시 blue로 한 번에 되돌리는 즉시 롤백이 가능하다. 이걸 0~1분으로 잡아두면, 배포 직후 5분쯤 지나서야 드러나는 메모리 누수나 커넥션 풀 고갈 같은 문제를 발견했을 때 이미 구 태스크가 사라져서 빠른 롤백을 못 한다. 최소 5분, 검증이 까다로운 서비스면 15~30분을 권한다. 단 이 시간 내내 두 버전 태스크가 다 떠 있으니 비용은 그만큼 더 든다.
+`ECSLinear`나 `ECSCanary`를 쓰면 단계적으로 넘어가는데, 이건 CodeDeploy가 내부적으로 리스너의 forward action 가중치를 조절해서 처리한다. 즉 Weighted Target Group을 CodeDeploy가 대신 굴려주는 셈이다.
+
+6번의 **termination wait**(`terminationWaitTimeInMinutes`)이 실무에서 자주 짧게 잡혀 사고가 난다. 트래픽을 green으로 다 넘긴 뒤에도 구 버전 태스크를 바로 죽이지 않고 일정 시간 살려두는 구간이다.
+
+이 시간 동안은 production listener를 다시 blue로 한 번에 되돌리는 즉시 롤백이 가능하다. 이걸 0~1분으로 잡아두면, 배포 직후 5분쯤 지나서야 드러나는 메모리 누수나 커넥션 풀 고갈 같은 문제를 발견했을 때 이미 구 태스크가 사라져서 빠른 롤백을 못 한다.
+
+최소 5분, 검증이 까다로운 서비스면 15~30분을 권한다. 단 이 시간 내내 두 버전 태스크가 다 떠 있으니 비용은 그만큼 더 든다.
 
 ## AppSpec.yaml과 lifecycle hook
 
@@ -108,18 +124,23 @@ def handler(event, context):
 - **BeforeAllowTraffic**: production 트래픽을 green으로 넘기기 직전. 마지막으로 막을 수 있는 지점이다. 여기서 Failed를 보고하면 production은 그대로 blue에 남고 배포가 중단된다.
 - **AfterAllowTraffic**: production 트래픽이 green으로 넘어간 뒤. 실사용자 응답이 정상인지 본다. 여기서 Failed면 자동 롤백이 돈다.
 
-BeforeAllowTraffic에서 검증을 하려면 test listener를 통해 green에 도달할 수 있어야 한다. 그래서 test listener가 없으면 BeforeAllowTraffic 훅이 사실상 할 수 있는 게 없다. 새 버전을 직접 호출할 경로가 없기 때문이다.
+BeforeAllowTraffic에서 검증을 하려면 test listener로 green에 도달할 수 있어야 한다. 그래서 test listener가 없으면 BeforeAllowTraffic 훅이 사실상 할 수 있는 게 없다. 새 버전을 직접 호출할 경로가 없기 때문이다.
 
 ## 함정 1: test listener 포트 보안그룹 누락
 
 이게 첫 Blue/Green 구성 때 거의 모두가 밟는다. production listener는 443이라 보안그룹에 이미 443 인바운드가 열려 있다. test listener를 8443으로 새로 만들면, ALB 보안그룹에 8443 인바운드를 추가로 열어야 하고, 동시에 ALB → 태스크로 가는 경로(태스크 보안그룹 또는 ECS 서비스 보안그룹)에서도 해당 트래픽이 통과돼야 한다.
 
-증상이 헷갈리는 이유는, ALB 자체 헬스체크는 production 트래픽용 컨테이너 포트(예: 8080)로 가기 때문에 healthy로 멀쩡히 뜬다는 점이다. 타겟그룹은 정상인데 test listener로 스모크 테스트만 안 된다. AfterAllowTestTraffic 훅이 8443으로 green을 호출하다 timeout으로 Failed를 보고하고 배포가 굴러떨어진다. 헬스체크가 초록불이라 원인을 한참 엉뚱한 데서 찾는다.
+증상이 헷갈리는 이유는, ALB 자체 헬스체크는 production 트래픽용 컨테이너 포트(예: 8080)로 가기 때문에 healthy로 멀쩡히 뜬다는 점이다. 타겟그룹은 정상인데 test listener로 스모크 테스트만 안 된다.
 
-```
-production listener :443 ──┐
-test listener       :8443 ─┤→ ALB 보안그룹: 443, 8443 둘 다 인바운드 허용 필요
-                           └→ ALB → 태스크: 컨테이너 포트(8080)로 forward
+AfterAllowTestTraffic 훅이 8443으로 green을 호출하다 timeout으로 Failed를 보고하고 배포가 굴러떨어진다. 헬스체크가 초록불이라 원인을 한참 엉뚱한 데서 찾는다.
+
+아래 도식은 두 리스너 포트가 모두 ALB 보안그룹 인바운드를 통과해야 하고, 그 뒤에 ALB가 태스크의 컨테이너 포트로 forward한다는 흐름을 보여준다.
+
+```mermaid
+flowchart LR
+    P["production listener :443"] --> SG["ALB 보안그룹<br/>443, 8443 둘 다 인바운드 허용 필요"]
+    T["test listener :8443"] --> SG
+    SG --> TASK["ALB → 태스크<br/>컨테이너 포트 8080으로 forward"]
 ```
 
 test listener의 포트가 production 컨테이너 포트와 같아도(둘 다 8080으로 forward) ALB 리스너 포트 자체는 별개라는 걸 짚어둬야 한다. 리스너 포트(8443)와 타겟 포트(8080)를 헷갈려서 보안그룹을 엉뚱한 포트로 여는 경우가 있다. 열어야 하는 건 ALB 리스너 포트 쪽 인바운드다.
@@ -128,7 +149,9 @@ test listener의 포트가 production 컨테이너 포트와 같아도(둘 다 8
 
 ECS 서비스의 `healthCheckGracePeriodSeconds`가 짧으면 Blue/Green이 시작도 못 하고 배포가 계속 실패한다. 새 태스크가 부팅에 오래 걸리는 애플리케이션(JVM 워밍업, 큰 캐시 적재, 마이그레이션 체크 등)에서 자주 터진다.
 
-흐름은 이렇다. green 태스크가 뜬다. 앱이 아직 부팅 중이라 ALB 헬스체크 경로가 503이나 connection refused를 돌려준다. grace period가 짧으면 ECS가 "이 태스크는 unhealthy"라고 판단하고 죽인다. 그리고 새 태스크를 다시 띄운다. 또 부팅 중에 죽인다. 이 루프가 반복되면서 배포는 영원히 끝나지 않고, CodeDeploy는 한 시간 뒤 타임아웃으로 실패한다.
+green 태스크가 뜨는데 앱이 아직 부팅 중이라 ALB 헬스체크 경로가 503이나 connection refused를 돌려준다. grace period가 짧으면 ECS가 "이 태스크는 unhealthy"라고 판단하고 죽인다.
+
+그리고 새 태스크를 다시 띄우면 또 부팅 중에 죽인다. 이 루프가 반복되면서 배포는 영원히 끝나지 않고, CodeDeploy는 한 시간 뒤 타임아웃으로 실패한다.
 
 ```
 green 태스크 기동 → 앱 부팅 50초 소요
@@ -172,7 +195,9 @@ aws elbv2 modify-listener \
 
 ### 카나리 중 stickiness 처리
 
-여기가 카나리의 가장 미묘한 함정이다. `TargetGroupStickinessConfig`를 켜면, 한번 green으로 라우팅된 클라이언트는 쿠키가 만료될 때까지 계속 green으로 간다. 가중치를 10%로 잡아도, 시간이 지나면 한번 green을 맛본 사용자가 누적되면서 실제 green 트래픽 비율이 10%보다 커진다. 비율 기반 카나리를 정밀하게 하려면 이 stickiness를 꺼야 가중치대로 매 요청이 다시 추첨된다.
+여기가 카나리의 가장 미묘한 함정이다. `TargetGroupStickinessConfig`를 켜면, 한번 green으로 라우팅된 클라이언트는 쿠키가 만료될 때까지 계속 green으로 간다. 가중치를 10%로 잡아도, 시간이 지나면 한번 green을 맛본 사용자가 누적되면서 실제 green 트래픽 비율이 10%보다 커진다.
+
+비율 기반 카나리를 정밀하게 하려면 이 stickiness를 꺼야 가중치대로 매 요청이 다시 추첨된다.
 
 반대로, 세션을 타는 애플리케이션(로그인 세션을 로컬 메모리에 들고 있다든지)에서 stickiness를 끄면 같은 사용자의 연속 요청이 blue와 green을 왔다 갔다 한다. v1과 v2의 세션 처리가 호환되지 않으면 사용자가 갑자기 로그아웃되거나 장바구니가 비는 식으로 깨진다. 그러니 두 선택지가 충돌한다.
 
@@ -209,7 +234,9 @@ aws cloudwatch put-metric-alarm \
 
 **타겟그룹 차원을 green으로 잡아야 한다.** ALB 전체(`LoadBalancer` 차원만)로 5xx를 보면 blue가 받는 정상 트래픽의 노이즈까지 섞인다. 새 버전만 격리해서 보려면 `TargetGroup` 차원을 green 타겟그룹으로 좁혀야 카나리 중 green의 문제만 잡힌다.
 
-**`HTTPCode_Target_5XX`와 `HTTPCode_ELB_5XX`는 다르다.** Target은 백엔드가 5xx를 응답한 것, ELB는 ALB가 자체적으로 만든 5xx(healthy 타겟 0개, 타겟 응답 파싱 실패 등)다. 새 버전 코드 버그를 잡으려면 Target_5XX를 본다. 다만 새 버전이 떠서 healthy가 되기 전 짧은 순간에 ELB_5XX가 튈 수 있으니, ELB_5XX로 롤백을 걸 거면 평가 기간을 신중히 잡아야 한다. (관련 5xx 구분은 [ALB 5xx 트러블슈팅](ALB_Troubleshooting.md) 참고)
+**`HTTPCode_Target_5XX`와 `HTTPCode_ELB_5XX`는 다르다.** Target은 백엔드가 5xx를 응답한 것, ELB는 ALB가 자체적으로 만든 5xx(healthy 타겟 0개, 타겟 응답 파싱 실패 등)다.
+
+새 버전 코드 버그를 잡으려면 Target_5XX를 본다. 다만 새 버전이 떠서 healthy가 되기 전 짧은 순간에 ELB_5XX가 튈 수 있으니, ELB_5XX로 롤백을 걸 거면 평가 기간을 신중히 잡아야 한다. (관련 5xx 구분은 [ALB 5xx 트러블슈팅](ALB_Troubleshooting.md) 참고)
 
 **`treat-missing-data`를 잘못 잡으면 롤백이 안 돈다.** 트래픽이 적은 시간대에 카나리를 돌리면 1분 내 요청이 0건이라 메트릭 데이터포인트가 안 생긴다. 이때 missing data 처리를 `breaching`으로 잡으면 멀쩡한데도 알람이 울려 롤백이 도는 오작동이 난다. 반대로 5xx 알람은 보통 `notBreaching`으로 둬서 데이터 없음을 정상으로 본다.
 
@@ -251,7 +278,9 @@ deregister가 시작되면 타겟은 곧장 죽는 게 아니라 `draining` 상�
 - **ECS task stopTimeout / SIGTERM 처리**: ECS가 태스크에 SIGTERM 보낸 뒤 SIGKILL까지의 유예
 - **애플리케이션의 graceful shutdown**: SIGTERM 받고 진행 중 요청 마무리 후 종료
 
-ALB는 draining 300초를 기다리는데 ECS의 stopTimeout이 30초면, ALB가 아직 연결을 살려두라고 보는 사이 컨테이너는 이미 SIGKILL로 죽어버린다. in-flight 요청이 거기서 끊긴다. 셋의 시간을 정렬해야 한다. graceful shutdown 시간 ≤ ECS stopTimeout, 그리고 deregistration_delay ≥ 처리 중 요청의 최대 소요 시간으로 맞춘다.
+ALB는 draining 300초를 기다리는데 ECS의 stopTimeout이 30초면, ALB가 아직 연결을 살려두라고 보는 사이 컨테이너는 이미 SIGKILL로 죽어버린다. in-flight 요청이 거기서 끊긴다.
+
+셋의 시간을 정렬해야 한다. graceful shutdown 시간 ≤ ECS stopTimeout, 그리고 deregistration_delay ≥ 처리 중 요청의 최대 소요 시간으로 맞춘다.
 
 또 하나, 애플리케이션이 SIGTERM을 받아도 무시하고 계속 새 요청을 받으면 의미가 없다. SIGTERM을 받으면 헬스체크를 즉시 unhealthy로 떨어뜨리거나, 최소한 새 요청 수락을 멈추고 진행 중인 것만 마무리하는 코드가 들어 있어야 draining이 제대로 동작한다. 프레임워크 기본값이 SIGTERM에 즉시 죽도록 돼 있는 경우가 많아서 따로 확인해야 한다.
 
@@ -277,7 +306,9 @@ def health_check():
 
 지금까지가 일반 HTTP 요청 기준인데, WebSocket이나 SSE, 롱폴링은 연결이 길게 유지된다. green으로 전환하고 blue를 draining 걸어도, blue에 붙은 WebSocket 연결은 deregistration_delay가 끝나는 순간 끊긴다. 클라이언트 입장에서는 배포할 때마다 연결이 한 번씩 끊긴다.
 
-이건 ALB 설정만으로는 해결이 안 된다. 클라이언트에 재연결 로직이 있어야 하고, 재연결 시 자연스럽게 green으로 붙도록 설계해야 한다. deregistration_delay를 길게 잡아 연결을 더 오래 유지할 수는 있지만, 그만큼 배포가 늘어지고 결국 언젠가는 끊긴다. 실시간 연결이 많은 서비스에서 Blue/Green을 쓸 거면 "배포 = 전체 재연결 1회"를 전제로 클라이언트를 만들어야 한다.
+이건 ALB 설정만으로는 해결이 안 된다. 클라이언트에 재연결 로직이 있어야 하고, 재연결 시 자연스럽게 green으로 붙도록 설계해야 한다.
+
+deregistration_delay를 길게 잡아 연결을 더 오래 유지할 수는 있지만, 그만큼 배포가 늘어지고 결국 언젠가는 끊긴다. 실시간 연결이 많은 서비스에서 Blue/Green을 쓸 거면 "배포 = 전체 재연결 1회"를 전제로 클라이언트를 만들어야 한다.
 
 ## 정리: 어느 방식을 언제 쓰나
 
