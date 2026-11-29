@@ -1,7 +1,7 @@
 ---
 title: Kubernetes 네트워킹 심화
 tags: [devops, kubernetes, network]
-updated: 2026-06-16
+updated: 2026-11-29
 ---
 
 # Kubernetes 네트워킹 심화
@@ -10,7 +10,7 @@ Kubernetes.md에서 Pod, Service, Deployment 같은 기본 개념을 다뤘다. 
 
 ## 1. Kubernetes 네트워크 모델의 전제
 
-Kubernetes는 네트워크에 대해 세 가지를 강제한다. CNI 플러그인을 뭘 쓰든 이건 지켜야 한다.
+Kubernetes는 네트워크에 세 가지를 강제한다. CNI 플러그인을 뭘 쓰든 이건 지켜야 한다.
 
 - 모든 Pod는 NAT 없이 다른 모든 Pod와 통신한다.
 - 노드의 모든 에이전트(kubelet, 시스템 데몬)는 그 노드의 Pod와 통신한다.
@@ -38,7 +38,9 @@ CNI가 하는 일을 순서대로 보면:
 3. IPAM(IP Address Management)에서 Pod IP 할당
 4. 라우팅 규칙 설정 — 다른 노드의 Pod 대역으로 가는 경로 추가
 
-설정 파일은 보통 `/etc/cni/net.d/`에 있고, 바이너리는 `/opt/cni/bin/`에 있다. Pod가 `ContainerCreating`에서 안 넘어가고 `kubectl describe pod`에 `failed to setup network` 같은 메시지가 뜨면 이 두 경로부터 본다. CNI 플러그인 DaemonSet이 안 떴거나, 설정 파일이 없거나, 바이너리가 빠진 경우가 대부분이다.
+설정 파일은 보통 `/etc/cni/net.d/`에 있고, 바이너리는 `/opt/cni/bin/`에 있다.
+
+Pod가 `ContainerCreating`에서 안 넘어가고 `kubectl describe pod`에 `failed to setup network` 같은 메시지가 뜨면 이 두 경로부터 본다. CNI 플러그인 DaemonSet이 안 떴거나, 설정 파일이 없거나, 바이너리가 빠진 경우가 대부분이다.
 
 ```bash
 # 노드에 ssh 들어가서 확인
@@ -113,30 +115,38 @@ kubectl get endpointslices -l kubernetes.io/service-name=my-service
 
 기본 타입. 클러스터 내부에서만 접근 가능한 가상 IP를 받는다. 외부에서는 못 들어온다.
 
-```
-Pod A → ClusterIP(10.96.0.10:80)
-         │
-         │ kube-proxy가 심은 DNAT 규칙
-         ▼
-   목적지를 실제 Pod IP로 변경
-   10.244.1.5:8080 / 10.244.2.7:8080 중 하나로
+아래 도식은 Pod A가 ClusterIP로 보낸 패킷이 DNAT 규칙을 거쳐 실제 Pod IP 둘 중 하나로 바뀌는 흐름을 보여준다.
+
+```mermaid
+flowchart TD
+    A["Pod A"] -->|"ClusterIP 10.96.0.10:80 으로 전송"| B["kube-proxy가 심은 DNAT 규칙"]
+    B -->|"목적지를 실제 Pod IP로 변경"| C["10.244.1.5:8080"]
+    B -->|"또는"| D["10.244.2.7:8080"]
 ```
 
-DNAT는 패킷 단위가 아니라 연결(conntrack) 단위로 이뤄진다. 한 번 연결이 어느 Pod로 잡히면 그 연결 동안은 같은 Pod로 간다. 그래서 ClusterIP의 로드밸런싱은 연결 단위지 요청 단위가 아니다. HTTP keep-alive로 커넥션을 오래 유지하면 한 Pod에 트래픽이 몰릴 수 있다. gRPC가 대표적인데, 단일 커넥션에 다중 요청을 태우니 Service 로드밸런싱이 거의 안 먹는다. 이 경우 헤드리스 Service + 클라이언트 사이드 LB나 서비스 메시를 쓴다.
+DNAT는 패킷 단위가 아니라 연결(conntrack) 단위로 이뤄진다. 한 번 연결이 어느 Pod로 잡히면 그 연결 동안은 같은 Pod로 간다.
+
+그래서 ClusterIP의 로드밸런싱은 연결 단위지 요청 단위가 아니다. HTTP keep-alive로 커넥션을 오래 유지하면 한 Pod에 트래픽이 몰릴 수 있다.
+
+gRPC가 대표적인데, 단일 커넥션에 다중 요청을 태우니 Service 로드밸런싱이 거의 안 먹는다. 이 경우 헤드리스 Service + 클라이언트 사이드 LB나 서비스 메시를 쓴다.
 
 ### 4.2 NodePort
 
 모든 노드의 같은 포트(기본 30000~32767)를 열고, 그 포트로 들어온 트래픽을 Service로 전달한다. 어느 노드의 NodePort로 들어와도 된다 — 해당 노드에 Pod가 없으면 다른 노드의 Pod로 다시 넘긴다.
 
-```
-외부 → 노드B:31000 (노드B엔 Pod 없음)
-        │
-        │ kube-proxy가 노드A의 Pod로 전달 (추가 홉 발생)
-        ▼
-      노드A의 Pod
+아래 도식은 Pod가 없는 노드B의 NodePort로 들어온 요청이 kube-proxy를 거쳐 노드A의 Pod로 넘어가는 경로를 보여준다.
+
+```mermaid
+flowchart TD
+    X["외부"] -->|"노드B:31000"| B["노드B (Pod 없음)"]
+    B -->|"kube-proxy가 전달 (추가 홉 발생)"| A["노드A의 Pod"]
 ```
 
-이 "다른 노드로 다시 넘김" 때문에 클라이언트 IP가 SNAT로 가려진다. Pod 입장에서 출발지 IP가 진짜 클라이언트가 아니라 노드 IP로 보인다. 클라이언트 IP를 보존하려면 `externalTrafficPolicy: Local`을 준다. 대신 트래픽 받은 노드에 해당 Pod가 없으면 그 노드로 온 요청은 그냥 버려진다(다른 노드로 안 넘김). 그래서 로드밸런서 헬스체크와 함께 써야 한다.
+이 "다른 노드로 다시 넘김" 때문에 클라이언트 IP가 SNAT로 가려진다. Pod 입장에서 출발지 IP가 진짜 클라이언트가 아니라 노드 IP로 보인다.
+
+클라이언트 IP를 보존하려면 `externalTrafficPolicy: Local`을 준다. 대신 트래픽 받은 노드에 해당 Pod가 없으면 그 노드로 온 요청은 그냥 버려진다(다른 노드로 안 넘김).
+
+그래서 로드밸런서 헬스체크와 함께 써야 한다.
 
 ### 4.3 LoadBalancer
 
@@ -164,7 +174,9 @@ nslookup my-headless-service
 # → 10.244.1.5, 10.244.2.7, 10.244.3.2 (Pod IP 전부)
 ```
 
-StatefulSet에서 각 Pod를 개별 주소로 접근해야 할 때 쓴다. 예를 들어 카산드라/카프카처럼 각 인스턴스가 고유 정체성을 가지는 경우, `pod-0.my-headless-service.namespace.svc.cluster.local` 형태로 특정 Pod에 직접 붙는다. 앞서 말한 gRPC/keep-alive 로드밸런싱 문제도 헤드리스로 Pod IP 목록을 받아 클라이언트에서 분산하는 식으로 푼다.
+StatefulSet에서 각 Pod를 개별 주소로 접근해야 할 때 쓴다. 예를 들어 카산드라/카프카처럼 각 인스턴스의 정체성이 고유한 경우, `pod-0.my-headless-service.namespace.svc.cluster.local` 형태로 특정 Pod에 직접 붙는다.
+
+앞서 말한 gRPC/keep-alive 로드밸런싱 문제도 헤드리스로 Pod IP 목록을 받아 클라이언트에서 분산하는 식으로 푼다.
 
 ## 5. kube-proxy 모드
 
@@ -276,7 +288,7 @@ kubectl logs -n ingress-nginx -l app.kubernetes.io/component=controller -f
 
 기본적으로 모든 Pod는 서로 통신할 수 있다(allow-all). NetworkPolicy는 이걸 제한한다. 단, CNI가 NetworkPolicy를 지원해야 한다(Calico/Cilium은 되고 Flannel은 안 됨, 3절 참고).
 
-NetworkPolicy의 핵심 함정: **특정 Pod에 정책이 하나라도 걸리면, 그 Pod는 그 방향(ingress/egress)에 대해 기본 거부로 바뀐다.** 정책에 명시한 것만 허용되고 나머지는 다 막힌다. 정책 없을 땐 다 열려있다가, 정책 하나 걸자마자 명시 안 한 트래픽이 전부 끊긴다. 이걸 모르고 ingress 규칙 하나 추가했다가 다른 통신이 다 죽는 경우가 있다.
+NetworkPolicy의 핵심 함정: **특정 Pod에 정책이 하나라도 걸리면, 그 Pod는 그 방향(ingress/egress)이 기본 거부로 바뀐다.** 정책에 명시한 것만 허용되고 나머지는 다 막힌다. 정책 없을 땐 다 열려있다가, 정책 하나 걸자마자 명시 안 한 트래픽이 전부 끊긴다. 이걸 모르고 ingress 규칙 하나 추가했다가 다른 통신이 다 죽는 경우가 있다.
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -300,7 +312,7 @@ spec:
       port: 5432
 ```
 
-이 정책은 prod 네임스페이스의 `app: postgres` Pod에 대해, `app: api` 라벨을 가진 Pod에서 오는 TCP 5432만 허용한다. 그 외 모든 ingress는 차단된다. postgres Pod로 들어오던 다른 트래픽(모니터링, 백업 잡 등)이 갑자기 막히면 이 정책 때문이다.
+이 정책은 prod 네임스페이스의 `app: postgres` Pod로 들어오는 트래픽 중 `app: api` 라벨이 붙은 Pod에서 오는 TCP 5432만 허용한다. 그 외 모든 ingress는 차단된다. postgres Pod로 들어오던 다른 트래픽(모니터링, 백업 잡 등)이 갑자기 막히면 이 정책 때문이다.
 
 네임스페이스를 넘는 트래픽을 허용하려면 `namespaceSelector`를 쓴다. 같은 네임스페이스 안만 보는 `podSelector`와 헷갈리면 안 된다.
 
@@ -351,7 +363,9 @@ Service의 FQDN 규칙은 `<service>.<namespace>.svc.cluster.local`이다.
 
 ### 8.1 ndots:5 함정
 
-`options ndots:5`는 "점이 5개 미만인 이름은 먼저 search 도메인을 붙여서 시도하라"는 뜻이다. `google.com`(점 1개)을 조회하면 CoreDNS가 먼저 `google.com.myns.svc.cluster.local`, `google.com.svc.cluster.local`... 순으로 다 실패한 뒤 마지막에 `google.com`을 시도한다. 외부 도메인 조회 한 번에 DNS 쿼리가 5~6번씩 나간다.
+`options ndots:5`는 "점이 5개 미만인 이름은 먼저 search 도메인을 붙여서 시도하라"는 뜻이다.
+
+`google.com`(점 1개)을 조회하면 CoreDNS가 먼저 `google.com.myns.svc.cluster.local`, `google.com.svc.cluster.local`... 순으로 다 실패한 뒤 마지막에 `google.com`을 시도한다. 외부 도메인 조회 한 번에 DNS 쿼리가 5~6번씩 나간다.
 
 외부 API를 자주 호출하는 Pod라면 이게 지연과 CoreDNS 부하로 이어진다. 끝에 점을 찍어서 FQDN으로 만들면(`google.com.`) search 도메인을 건너뛴다. 또는 Pod의 dnsConfig로 ndots를 낮춘다. CoreDNS CPU가 튀거나 외부 호출 레이턴시가 들쭉날쭉하면 이걸 의심한다.
 
