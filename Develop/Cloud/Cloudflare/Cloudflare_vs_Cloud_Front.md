@@ -1,12 +1,14 @@
 ---
 title: Cloudflare vs CloudFront
 tags: [cloud, cdn, performance, network, aws, security]
-updated: 2026-10-01
+updated: 2026-12-01
 ---
 
 # Cloudflare vs CloudFront
 
-둘 다 CDN이지만 출발점이 다르다. Cloudflare는 원래 DNS 리졸버와 보안 프록시로 시작했고, CloudFront는 S3·EC2 앞에 캐시 레이어를 붙이기 위해 만들어졌다. 그 차이가 지금도 각 제품의 강점과 약점을 가른다. CloudFront 단독 동작(Cache Policy, Origin Shield, Invalidation)은 [AWS CloudFront](../AWS/Network/CDN.md)에 따로 정리했다.
+둘 다 CDN이지만 출발점이 다르다. Cloudflare는 원래 DNS 리졸버와 보안 프록시로 시작했고, CloudFront는 S3·EC2 앞에 캐시 레이어를 붙이기 위해 만들어졌다.
+
+그 차이가 지금도 각 제품의 강점과 약점을 가른다. CloudFront 단독 동작(Cache Policy, Origin Shield, Invalidation)은 [AWS CloudFront](../AWS/Network/CDN.md)에 따로 정리했다.
 
 ## 네트워크 규모
 
@@ -37,7 +39,9 @@ flowchart LR
     end
 ```
 
-Cloudflare는 요청 경로에 이름 풀이 단계가 없다. 도메인이 Cloudflare 프록시 주소로 풀리면 이후는 BGP가 가까운 PoP를 정한다. CloudFront는 DNS 응답 단계에서 엣지가 정해지고, 캐시 미스가 나면 엣지 로케이션에서 Regional Edge Cache, 선택하면 Origin Shield를 지나서 오리진에 닿는다. 캐시 계층이 기본으로 두 겹이고 Origin Shield를 켜면 세 겹이 된다.
+Cloudflare는 요청 경로에 이름 풀이 단계가 없다. 도메인이 Cloudflare 프록시 주소로 풀리면 이후는 BGP가 가까운 PoP를 정한다.
+
+CloudFront는 DNS 응답 단계에서 엣지가 정해지고, 캐시 미스가 나면 엣지 로케이션에서 Regional Edge Cache, 선택하면 Origin Shield를 지나서 오리진에 닿는다. 캐시 계층이 기본으로 두 겹이고 Origin Shield를 켜면 세 겹이 된다.
 
 ### Anycast와 DNS 라우팅이 다르게 깨지는 지점
 
@@ -48,7 +52,9 @@ Cloudflare는 요청 경로에 이름 풀이 단계가 없다. 도메인이 Clou
 | 특정 지역 트래픽 쏠림 | 라우팅은 BGP 경로 길이를 따르지 부하를 보지 않는다. ISP 피어링 상태에 따라 한국 사용자가 다른 나라 PoP로 가는 일이 있다 | 응답 IP를 바꿔서 부하를 분산할 수 있다. 대신 DNS 리졸버 위치가 사용자 위치로 간주된다 |
 | 공용 DNS 리졸버 사용자 | 영향 없다 | 리졸버가 EDNS Client Subnet을 안 보내면 리졸버 위치 기준 엣지가 선택된다 |
 
-CloudFront 엣지 도메인의 A 레코드 TTL은 60초다(`d1.awsstatic.com`을 `dig`로 조회했을 때 60으로 나왔다). TTL이 짧아서 DNS 쏠림은 몇 분 안에 풀리는 편이지만, 이미 열린 연결과 TTL을 무시하는 클라이언트는 남는다. Anycast는 반대로 전환은 빠르고 끊김이 거칠다. 사용자가 긴 업로드나 WebSocket을 쓰는 서비스라면 BGP 경로 변경이 연결 리셋으로 보이는 경우가 있어 재연결 로직을 클라이언트에 넣어야 한다.
+CloudFront 엣지 도메인의 A 레코드 TTL은 60초다(`d1.awsstatic.com`을 `dig`로 조회했을 때 60으로 나왔다). TTL이 짧아서 DNS 쏠림은 몇 분 안에 풀리는 편이지만, 이미 열린 연결과 TTL을 무시하는 클라이언트는 남는다.
+
+Anycast는 반대로 전환은 빠르고 끊김이 거칠다. 사용자가 긴 업로드나 WebSocket을 쓰는 서비스라면 BGP 경로 변경이 연결 리셋으로 보이는 경우가 있어 재연결 로직을 클라이언트에 넣어야 한다.
 
 ## SSL/TLS 종단 방식
 
@@ -131,15 +137,25 @@ flowchart TD
     C -->|"범위 안"| K["헤더 값 그대로 사용"]
 ```
 
-Cloudflare는 기본적으로 origin 헤더를 따르되, `Cache-Control: no-store` / `no-cache`가 없으면 정적 파일 확장자(css, js, png 등)는 자동으로 엣지 캐시에 올린다. 무료 플랜에서도 이 동작은 켜져 있다. 반면 HTML과 JSON은 기본적으로 캐시하지 않는다([기본 캐시 동작](https://developers.cloudflare.com/cache/concepts/default-cache-behavior/)) — 쿠키나 쿼리스트링 기반 동적 콘텐츠를 잘못 캐시하지 않기 위해서다.
+Cloudflare는 기본적으로 origin 헤더를 따르되, `Cache-Control: no-store` / `no-cache`가 없으면 정적 파일 확장자(css, js, png 등)는 자동으로 엣지 캐시에 올린다. 무료 플랜에서도 이 동작은 켜져 있다.
+
+반면 HTML과 JSON은 기본적으로 캐시하지 않는다([기본 캐시 동작](https://developers.cloudflare.com/cache/concepts/default-cache-behavior/)) — 쿠키나 쿼리스트링 기반 동적 콘텐츠를 잘못 캐시하지 않기 위해서다.
 
 ### Cache Rules와 Cache Policy의 캐시 키 설계
 
-CloudFront는 캐시 키에 무엇을 넣을지를 Cache Policy라는 별도 리소스로 정의하고, 오리진에 무엇을 보낼지는 Origin Request Policy로 분리한다. 헤더·쿠키·쿼리스트링을 캐시 키에 넣으면 그 값마다 별도 객체가 생기고, 키에 안 넣고 오리진에만 전달하려면 Origin Request Policy 쪽에 둔다. 위치 헤더 같은 값은 이 분리를 강제한다. 예를 들어 `CloudFront-Viewer-Address`는 Origin Request Policy에만 넣을 수 있고 Cache Policy에는 못 넣는다([헤더 문서](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/adding-cloudfront-headers.html)).
+CloudFront는 캐시 키에 무엇을 넣을지를 Cache Policy라는 별도 리소스로 정의하고, 오리진에 무엇을 보낼지는 Origin Request Policy로 분리한다. 헤더·쿠키·쿼리스트링을 캐시 키에 넣으면 그 값마다 별도 객체가 생기고, 키에 안 넣고 오리진에만 전달하려면 Origin Request Policy 쪽에 둔다.
+
+위치 헤더 같은 값은 이 분리를 강제한다. 예를 들어 `CloudFront-Viewer-Address`는 Origin Request Policy에만 넣을 수 있고 Cache Policy에는 못 넣는다([헤더 문서](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/adding-cloudfront-headers.html)).
 
 Cloudflare는 Cache Rules에서 조건(호스트, 경로, 확장자, 헤더 등)에 맞는 요청마다 캐시 적격 여부, Edge TTL, 캐시 키 구성을 지정한다. 정책 객체를 만들어 여러 behavior에 붙이는 CloudFront와 달리, 규칙 목록을 위에서부터 평가하는 구조다. 쿠키·쿼리스트링 무시, 쿼리 일부만 키에 포함, 사용자 국가를 키에 포함하는 설정이 규칙 하나에서 끝난다.
 
-실무에서 갈리는 지점은 두 가지다. 하나는 기본값이다. CloudFront의 Managed `CachingOptimized` 정책은 쿼리스트링·쿠키·헤더를 키에 넣지 않으므로, `?lang=ko` 같은 파라미터로 응답이 달라지는 경로에 그대로 붙이면 모든 사용자가 같은 객체를 받는다. 다른 하나는 HTML이다. Cloudflare는 기본이 비캐시라 규칙을 직접 써야 하고, CloudFront는 behavior에 정책을 붙이는 순간 캐시된다. 둘 중 어느 쪽이든 로그인 쿠키가 있는 응답이 공용 캐시에 올라가는 사고는 키 설계를 빼먹을 때 난다.
+실무에서 갈리는 지점은 두 가지다.
+
+하나는 기본값이다. CloudFront의 Managed `CachingOptimized` 정책은 쿼리스트링·쿠키·헤더를 키에 넣지 않으므로, `?lang=ko` 같은 파라미터로 응답이 달라지는 경로에 그대로 붙이면 모든 사용자가 같은 객체를 받는다.
+
+다른 하나는 HTML이다. Cloudflare는 기본이 비캐시라 규칙을 직접 써야 하고, CloudFront는 behavior에 정책을 붙이는 순간 캐시된다.
+
+둘 중 어느 쪽이든 로그인 쿠키가 있는 응답이 공용 캐시에 올라가는 사고는 키 설계를 빼먹을 때 난다.
 
 ### Tiered Cache와 Origin Shield
 
@@ -152,7 +168,11 @@ Cloudflare는 Cache Rules에서 조건(호스트, 경로, 확장자, 헤더 등)
 | 비용 | Smart Topology는 전 플랜에서 무료 | 별도 과금 없음 | 요청 1만 건당 과금 (서울 $0.0090) |
 | 효과 | 오리진으로 가는 미스 합류 | 엣지 간 미스 일부 합류 | 모든 리전의 미스를 한 곳으로 합류 |
 
-Cloudflare 플랜별로 Smart Topology는 Free부터 쓸 수 있고, Generic Global·Regional·Custom 토폴로지는 Enterprise 전용이다([Tiered Cache 문서](https://developers.cloudflare.com/cache/how-to/tiered-cache/)). CloudFront Origin Shield 요금은 [종량제 요금 페이지](https://aws.amazon.com/cloudfront/pricing/pay-as-you-go/)에 있다.
+Cloudflare 플랜별로 Smart Topology는 Free부터 쓸 수 있고, Generic Global·Regional·Custom 토폴로지는 Enterprise 전용이다([Tiered Cache 문서](https://developers.cloudflare.com/cache/how-to/tiered-cache/)).
+
+CloudFront Origin Shield 요금은 [종량제 요금 페이지](https://aws.amazon.com/cloudfront/pricing/pay-as-you-go/)에 있다.
+
+아래 flowchart는 상위 계층이 있을 때와 없을 때 엣지의 미스가 오리진에 닿는 경로를 비교한다.
 
 ```mermaid
 flowchart TB
@@ -171,13 +191,23 @@ flowchart TB
     end
 ```
 
-위쪽은 같은 객체를 엣지 세 곳이 각자 오리진에서 가져온다. 아래쪽은 상위 계층 하나가 미스를 모아서 오리진에는 한 번만 간다. 오리진 부하가 문제인 서비스, 특히 오리진이 리전 한 곳이고 트래픽이 여러 대륙에서 오는 서비스에서 효과가 크다. 반대로 인기 객체 몇 개만 반복 요청되는 서비스는 엣지 히트율이 이미 높아서 Origin Shield 요금만 늘고 얻는 게 적다. Origin Shield는 오리진과 같은 리전에 두지 않으면 오히려 한 단계가 더 늘어 지연만 추가된다.
+위쪽은 같은 객체를 엣지 세 곳이 각자 오리진에서 가져온다. 아래쪽은 상위 계층 하나가 미스를 모아서 오리진에는 한 번만 간다.
+
+오리진 부하가 문제인 서비스, 특히 오리진이 리전 한 곳이고 트래픽이 여러 대륙에서 오는 서비스에서 효과가 크다. 반대로 인기 객체 몇 개만 반복 요청되는 서비스는 엣지 히트율이 이미 높아서 Origin Shield 요금만 늘고 얻는 게 적다.
+
+Origin Shield는 오리진과 같은 리전에 두지 않으면 오히려 한 단계가 더 늘어 지연만 추가된다.
 
 ### Invalidation 비용
 
 CloudFront는 한 달에 1,000개 경로까지 무료로 무효화(invalidation)할 수 있다. 초과분은 경로당 $0.005다. 와일드카드(`/images/*`)도 1개로 카운트되지만, `/*` 하나로 전체를 날리는 건 일반적으로 권장하지 않는다 — 캐시 히트율이 급격히 떨어져 origin 부하가 치솟는다.
 
-Cloudflare는 무료 플랜에서도 API로 캐시 퍼지(purge)가 가능하다. URL 퍼지가 무제한이라는 표현은 맞지 않다. 공식 문서 기준으로 계정당 초당 URL 수 한도가 있고 Free 800, Pro·Business 1,500, Enterprise 3,000이다. 요청 한 번에 담을 수 있는 URL도 Free·Pro·Business는 100개, Enterprise는 500개다. 태그·프리픽스·호스트 퍼지도 이제 모든 플랜에서 쓸 수 있지만 Free는 분당 5회 수준의 요청 한도가 걸린다([Purge cache 문서](https://developers.cloudflare.com/cache/how-to/purge-cache/)). 태그 퍼지가 Enterprise 전용이라던 이전 서술은 현재 문서와 맞지 않아 고쳤다. 전체 URL을 순회하며 날리는 배포 스크립트는 한도에 걸려 429를 받는다.
+Cloudflare는 무료 플랜에서도 API로 캐시 퍼지(purge)가 가능하다. URL 퍼지가 무제한이라는 표현은 맞지 않다.
+
+공식 문서 기준으로 계정당 초당 URL 수 한도가 있고 Free 800, Pro·Business 1,500, Enterprise 3,000이다. 요청 한 번에 담을 수 있는 URL도 Free·Pro·Business는 100개, Enterprise는 500개다.
+
+태그·프리픽스·호스트 퍼지도 이제 모든 플랜에서 쓸 수 있지만 Free는 분당 5회 수준의 요청 한도가 걸린다([Purge cache 문서](https://developers.cloudflare.com/cache/how-to/purge-cache/)).
+
+태그 퍼지가 Enterprise 전용이라던 이전 서술은 현재 문서와 맞지 않아 고쳤다. 전체 URL을 순회하며 날리는 배포 스크립트는 한도에 걸려 429를 받는다.
 
 배포할 때마다 캐시를 퍼지해야 하는 SPA 구조라면 CloudFront의 invalidation 비용이 실제로 쌓인다. 파일명에 해시를 박는 방식(`main.8f2a1c.js`)을 쓰면 퍼지 없이도 되는데, 그렇게 못 하는 환경이 있다.
 
@@ -191,9 +221,13 @@ Cloudflare는 무료 플랜에서도 API로 캐시 퍼지(purge)가 가능하다
 | 읽기 타임아웃 | 125초 (Enterprise만 변경 가능, 초과 시 524) | 1~60초 설정 가능 (기본 30초) |
 | KeepAlive 타임아웃 | — | 1~60초 설정 가능 (기본 5초) |
 
-Cloudflare는 Free·Pro·Business 플랜에서 오리진 타임아웃을 바꿀 수 없다. 읽기 타임아웃 조정은 Enterprise 전용이고 최대 6,000초까지 올릴 수 있다([524 오류 문서](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-5xx-errors/error-524/), [연결 한도 표](https://developers.cloudflare.com/fundamentals/reference/connection-limits/)). 이 문서의 이전 판은 100초에 Pro 이상 변경 가능이라고 적었는데 둘 다 현재 문서와 다르다. 오리진이 2분 넘게 걸리는 요청을 처리한다면 Enterprise가 아닌 이상 Cloudflare 앞에 두기 어렵다.
+Cloudflare는 Free·Pro·Business 플랜에서 오리진 타임아웃을 바꿀 수 없다.
 
-CloudFront는 OriginReadTimeout을 최대 60초까지 늘릴 수 있고, 그 이상이 필요하면 AWS 지원을 통해 180초까지 가능하다. 오리진이 배치 처리를 하거나 SSR 렌더링이 느린 경우 이 값을 조정할 일이 생긴다.
+읽기 타임아웃 조정은 Enterprise 전용이고 최대 6,000초까지 올릴 수 있다([524 오류 문서](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-5xx-errors/error-524/), [연결 한도 표](https://developers.cloudflare.com/fundamentals/reference/connection-limits/)).
+
+이 문서의 이전 판은 100초에 Pro 이상 변경 가능이라고 적었는데 둘 다 현재 문서와 다르다. 오리진이 2분 넘게 걸리는 요청을 처리한다면 Enterprise가 아닌 이상 Cloudflare 앞에 두기 어렵다.
+
+CloudFront는 OriginReadTimeout을 최대 60초까지 늘릴 수 있고, 그 이상이 필요하면 AWS 지원에 요청하면 180초까지 가능하다. 오리진이 배치 처리를 하거나 SSR 렌더링이 느린 경우 이 값을 조정할 일이 생긴다.
 
 ### 오리진 헬스체크
 
@@ -283,13 +317,13 @@ Cloudflare WAF는 무료 플랜에도 기본 규칙셋이 포함된다. Pro 이�
 
 실제로 3.8 Tbps 규모의 공격을 막은 사례가 있는데, 이 정도 용량은 단순 서비스 약관이 아니라 네트워크 구조의 문제다. Cloudflare 네트워크 자체 용량이 100 Tbps 이상이라 웬만한 볼류메트릭 공격은 그냥 흡수한다.
 
-AWS Shield Standard는 CloudFront를 통해 자동 적용된다. L3/L4 보호는 무료지만, L7 공격(HTTP flood, slowloris 등)은 AWS WAF가 따로 필요하고 유료다. WAF 웹 ACL당 월 $5, 규칙당 $1, 백만 요청당 $0.6이 기본 과금이다. 관리 규칙셋(AWS Managed Rules)을 쓰면 거기에 추가 요금이 붙는다.
+AWS Shield Standard는 CloudFront를 쓰면 자동 적용된다. L3/L4 보호는 무료지만, L7 공격(HTTP flood, slowloris 등)은 AWS WAF가 따로 필요하고 유료다. WAF 웹 ACL당 월 $5, 규칙당 $1, 백만 요청당 $0.6이 기본 과금이다. 관리 규칙셋(AWS Managed Rules)을 쓰면 거기에 추가 요금이 붙는다.
 
 Bot 관리도 차이가 난다. Cloudflare Bot Management는 Pro 이상에서 기본 봇 차단이 가능하고, 크리덴셜 스터핑이나 스크레이핑을 막는 기능은 상위 플랜에 있다. AWS WAF도 Bot Control 관리 규칙이 있는데, Common 모드는 월 $10, Targeted 모드는 월 $40에 요청량 과금이 더해진다.
 
 ## 로깅·모니터링
 
-**Cloudflare Analytics**
+### Cloudflare Analytics
 
 무료 플랜에서도 대시보드에서 실시간(약 1분 지연) 데이터를 볼 수 있다. 요청 수, 캐시 히트율, 국가·ASN 분포, WAF 이벤트가 기본 제공된다.
 
@@ -297,7 +331,7 @@ Bot 관리도 차이가 난다. Cloudflare Bot Management는 Pro 이상에서 �
 
 Workers 로그는 `wrangler tail` 명령으로 실시간 스트리밍이 가능하다. 개발 중에는 유용한데, 프로덕션에서 집계해서 보관하려면 Logpush 없이 안 된다.
 
-**CloudFront 액세스 로그**
+### CloudFront 액세스 로그
 
 CloudFront 액세스 로그는 S3 버킷에 쌓인다. 배달 지연이 있다 — 보통 수 분이지만 최대 수 시간 지연되는 경우도 있다. 실시간 분석이 필요하면 CloudWatch Real-time Logs를 별도로 설정해야 한다.
 
@@ -305,10 +339,10 @@ CloudWatch Real-time Logs는 Kinesis Data Stream으로 로그를 보내는 구�
 
 CloudWatch 기본 메트릭(요청 수, 오류율, 캐시 히트율, 레이턴시)은 별도 설정 없이 수집된다. 다만 국가 단위나 경로 단위 분석은 로그를 직접 파야 한다.
 
-두 제품의 차이를 정리하면:
+로깅 쪽 차이는 세 가지다.
 
 - 실시간 트래픽 파악: Cloudflare 대시보드에서 바로 볼 수 있다. CloudFront는 Real-time Logs 설정 필요.
-- 원시 로그 장기 보관·분석: CloudFront가 유연하다. S3에 쌓고 Athena로 쿼리하는 방식이 자리를 잡았다.
+- 원시 로그 장기 보관·분석: CloudFront 쪽이 편하다. S3에 쌓고 Athena로 쿼리하는 방식이 자리를 잡았다.
 - WAF 이벤트 분석: Cloudflare는 대시보드에서 바로 필터링된다. CloudFront는 WAF 로그를 별도 S3 버킷에 설정해야 한다.
 
 로그가 어디로 흘러가는지를 나란히 놓으면 아래와 같다. 각 화살표에 붙은 지연과 플랜 조건을 보면 된다.
@@ -337,15 +371,31 @@ flowchart LR
 
 **Cloudflare**는 Pro 플랜이 월 $20으로 고정이고, 대역폭 과금이 없다. 엣지에서 내보내는 바이트 수에 돈을 내지 않는다. Workers도 무료 플랜 기준 일 10만 요청까지 무료, 유료($5/월)는 천만 요청까지다.
 
-**CloudFront**는 대역폭과 요청 모두 과금한다. 한국 엣지로 나가는 트래픽 기준 HTTPS 요청 1만 건당 $0.0120이고, 대역폭은 첫 1TB 무료, 다음 9TB가 GB당 $0.120, 그다음 40TB가 $0.100, 그다음 100TB가 $0.095다([CloudFront 종량제 요금](https://aws.amazon.com/cloudfront/pricing/pay-as-you-go/)). 이전 판의 GB당 $0.114와 1만 건당 $0.0090은 현재 요금표와 맞지 않아 고쳤다. 대용량 파일을 많이 서빙하는 서비스는 대역폭 비용이 지배적이다. 반면 API 응답처럼 작은 크기의 요청이 많은 패턴은 요청 과금이 더 크다.
+**CloudFront**는 대역폭과 요청 모두 과금한다.
 
-정적 자산을 월 50TB 서빙하면 한국 엣지 기준 대역폭 비용만 9TB x $0.120 + 40TB x $0.100으로 약 $5,080이 나온다. 이전 판의 $3,500은 미국·유럽 단가 구간(약 $3,965)에도 못 미쳐 어느 쪽으로 계산해도 맞지 않았다. Cloudflare Pro($20)나 Business($200)와 비교하면 규모가 다른 숫자지만, 이 비교가 성립하는 조건은 뒤의 대역폭 무과금 절에서 따진다. 단, CloudFront는 AWS 서비스 간 트래픽(S3 → CloudFront)은 무료다.
+한국 엣지로 나가는 트래픽 기준 HTTPS 요청 1만 건당 $0.0120이고, 대역폭은 첫 1TB 무료, 다음 9TB가 GB당 $0.120, 그다음 40TB가 $0.100, 그다음 100TB가 $0.095다([CloudFront 종량제 요금](https://aws.amazon.com/cloudfront/pricing/pay-as-you-go/)).
 
-Workers 유사 기능(Lambda@Edge)은 요청 100만 건당 $0.60(호출당 $0.0000006), 실행 시간은 GB-초당 $0.00005001다. 이전 판의 GB-초 단가 $0.00000625125는 128MB 단위 값이라 GB-초로 읽으면 8배 작게 잡힌다. Cloudflare Workers 유료 플랜($5)과 직접 비교하기 어렵지만, 트래픽이 많아질수록 Lambda@Edge 비용이 가파르게 오른다.
+이전 판의 GB당 $0.114와 1만 건당 $0.0090은 현재 요금표와 맞지 않아 고쳤다.
+
+대용량 파일을 많이 서빙하는 서비스는 대역폭 비용이 지배적이다. 반면 API 응답처럼 작은 크기의 요청이 많은 패턴은 요청 과금이 더 크다.
+
+정적 자산을 월 50TB 서빙하면 한국 엣지 기준 대역폭 비용만 9TB x $0.120 + 40TB x $0.100으로 약 $5,080이 나온다. 이전 판의 $3,500은 미국·유럽 단가 구간(약 $3,965)에도 못 미쳐 어느 쪽으로 계산해도 맞지 않았다.
+
+Cloudflare Pro($20)나 Business($200)와 비교하면 규모가 다른 숫자지만, 이 비교가 성립하는 조건은 뒤의 대역폭 무과금 절에서 따진다. 단, CloudFront는 AWS 서비스 간 트래픽(S3 → CloudFront)은 무료다.
+
+Workers 유사 기능(Lambda@Edge)은 요청 100만 건당 $0.60(호출당 $0.0000006), 실행 시간은 GB-초당 $0.00005001다.
+
+이전 판의 GB-초 단가 $0.00000625125는 128MB 단위 값이라 GB-초로 읽으면 8배 작게 잡힌다. Cloudflare Workers 유료 플랜($5)과 직접 비교하기 어렵지만, 트래픽이 많아질수록 Lambda@Edge 비용이 가파르게 오른다.
 
 ### 대역폭 무과금 주장의 한계
 
-"Cloudflare는 대역폭에 돈을 안 받는다"는 말은 서비스 약관 단서를 빼면 틀리다. Cloudflare는 서비스별 약관에서, 유료 서비스(Developer Platform, Images, Stream)를 쓰지 않고 CDN으로 영상이나 사진·오디오 등 큰 파일을 상당 비율로 서빙하면 접근을 제한할 수 있다고 적는다([Service-Specific Terms](https://www.cloudflare.com/service-specific-terms-application-services/)). 프록시를 켜 놓은 S3 이미지 버킷을 Free·Pro 플랜으로 월 수십 TB 서빙하는 구성이 여기에 걸린다. 약관은 "예측 가능한 임계치"를 정하지 않고 판단 재량을 Cloudflare에 둔다. 장애가 나기 전에는 문제가 없다가 어느 날 제한 통보를 받는 형태로 드러난다.
+"Cloudflare는 대역폭에 돈을 안 받는다"는 말은 서비스 약관 단서를 빼면 틀리다.
+
+Cloudflare는 서비스별 약관에서, 유료 서비스(Developer Platform, Images, Stream)를 쓰지 않고 CDN으로 영상이나 사진·오디오 등 큰 파일을 상당 비율로 서빙하면 접근을 제한할 수 있다고 적는다([Service-Specific Terms](https://www.cloudflare.com/service-specific-terms-application-services/)).
+
+프록시를 켜 놓은 S3 이미지 버킷을 Free·Pro 플랜으로 월 수십 TB 서빙하는 구성이 여기에 걸린다. 약관은 "예측 가능한 임계치"를 정하지 않고 판단 재량을 Cloudflare에 둔다.
+
+장애가 나기 전에는 문제가 없다가 어느 날 제한 통보를 받는 형태로 드러난다.
 
 그래서 대용량 정적 파일은 R2에 올리고 R2 커스텀 도메인으로 내보내는 구성이 안전한 쪽이다. R2는 인터넷 egress가 무료다([R2 요금](https://developers.cloudflare.com/r2/pricing/)). 대신 저장 용량(Standard 월 GB당 $0.015)과 연산 과금(Class A 100만 건당 $4.50, Class B 100만 건당 $0.36)이 든다.
 
@@ -359,11 +409,21 @@ flowchart LR
     B --> B1["egress 무료<br/>저장 용량과 Class A·B 연산 과금"]
 ```
 
-플랜별 한도도 같이 봐야 한다. 업로드 크기는 Free·Pro가 100MB, Business 200MB, Enterprise가 최대 5GB다. 캐시 가능한 파일 크기는 Free·Pro·Business가 512MB다([기본 캐시 동작](https://developers.cloudflare.com/cache/concepts/default-cache-behavior/)). 대용량 파일 업로드를 Cloudflare 프록시 뒤 API로 받는 서비스는 100MB에서 막힌다. 오리진 응답이 125초를 넘으면 524가 나는 것도 같은 부류의 한도다. 큰 업로드는 S3 presigned URL이나 R2 직접 업로드로 프록시를 우회해야 한다.
+플랜별 한도도 같이 봐야 한다. 업로드 크기는 Free·Pro가 100MB, Business 200MB, Enterprise가 최대 5GB다.
+
+캐시 가능한 파일 크기는 Free·Pro·Business가 512MB다([기본 캐시 동작](https://developers.cloudflare.com/cache/concepts/default-cache-behavior/)).
+
+대용량 파일 업로드를 Cloudflare 프록시 뒤 API로 받는 서비스는 100MB에서 막힌다. 오리진 응답이 125초를 넘으면 524가 나는 것도 같은 부류의 한도다.
+
+큰 업로드는 S3 presigned URL이나 R2 직접 업로드로 프록시를 우회해야 한다.
 
 ### 월 트래픽별 비용 손익분기
 
-CloudFront 요금제는 종량제 외에 월 고정 요금제(Flat-rate) 계열이 생겼다. Free $0(요청 100만, 전송 100GB), Pro $15(요청 1,000만, 50TB), Business $200(요청 1억 2,500만, 50TB), Premium $1,000(요청 5억, 50TB)이고 초과 요금이 없다고 명시한다([CloudFront 요금 페이지](https://aws.amazon.com/cloudfront/pricing/)). 허용량과 포함 항목은 바뀔 수 있으니 계약 전에 페이지를 다시 확인한다.
+CloudFront 요금제는 종량제 외에 월 고정 요금제(Flat-rate) 계열이 생겼다.
+
+Free $0(요청 100만, 전송 100GB), Pro $15(요청 1,000만, 50TB), Business $200(요청 1억 2,500만, 50TB), Premium $1,000(요청 5억, 50TB)이고 초과 요금이 없다고 명시한다([CloudFront 요금 페이지](https://aws.amazon.com/cloudfront/pricing/)).
+
+허용량과 포함 항목은 바뀔 수 있으니 계약 전에 페이지를 다시 확인한다.
 
 아래 표는 전송량만 비교한 값이다. 서울(한국 엣지) 종량제는 위의 단가 구간으로 계산했고 요청 요금은 뺐다. Cloudflare 쪽은 Pro 플랜(연 결제 기준 월 $20, [플랜 페이지](https://www.cloudflare.com/plans/))에 R2 저장 1TB를 둔 구성이다.
 
@@ -407,9 +467,19 @@ flowchart LR
 
 ## HTTP/3, WebSocket, 클라이언트 IP
 
-HTTP/3과 WebSocket은 둘 다 지원한다. 차이는 설정 위치와 오리진 구간이다. Cloudflare는 WebSocket을 모든 플랜에서 지원하고, 아무 데이터도 오가지 않는 유휴 연결은 끊으므로 클라이언트에서 ping/pong을 보내야 한다([WebSocket 문서](https://developers.cloudflare.com/network/websockets/)). CloudFront는 WebSocket을 쓰려면 캐시 동작에서 업그레이드 관련 헤더를 오리진으로 전달해야 한다. 두 CDN 모두 HTTP/3(QUIC)은 클라이언트와 엣지 사이 구간이고 오리진 구간은 HTTP/1.1 또는 HTTP/2로 간다고 보고 설계하는 편이 안전하다. 오리진 로그의 프로토콜 버전을 보고 "HTTP/3이 안 켜졌다"고 오해하는 경우가 있는데, 엣지 쪽을 `curl --http3`로 확인해야 한다.
+HTTP/3과 WebSocket은 둘 다 지원한다. 차이는 설정 위치와 오리진 구간이다.
 
-오리진에서 실제 클라이언트 IP를 읽는 방식도 다르다. Cloudflare는 `CF-Connecting-IP`에 IP만 담는다. CloudFront는 `CloudFront-Viewer-Address` 헤더에 `IP:포트` 형태로 담는데, 위치 헤더이므로 Origin Request Policy에 넣어야 오리진에 전달된다. 값이 `198.51.100.10:46532` 형태라서 그대로 IP로 쓰면 안 된다. IPv6 클라이언트는 `[2001:db8::1]:46532`처럼 대괄호가 붙을 수 있어 `split(':')`으로 자르면 깨진다.
+Cloudflare는 WebSocket을 모든 플랜에서 지원하고, 아무 데이터도 오가지 않는 유휴 연결은 끊으므로 클라이언트에서 ping/pong을 보내야 한다([WebSocket 문서](https://developers.cloudflare.com/network/websockets/)).
+
+CloudFront는 WebSocket을 쓰려면 캐시 동작에서 업그레이드 관련 헤더를 오리진으로 전달해야 한다. 두 CDN 모두 HTTP/3(QUIC)은 클라이언트와 엣지 사이 구간이고 오리진 구간은 HTTP/1.1 또는 HTTP/2로 간다고 보고 설계하는 편이 안전하다.
+
+오리진 로그의 프로토콜 버전을 보고 "HTTP/3이 안 켜졌다"고 오해하는 경우가 있는데, 엣지 쪽을 `curl --http3`로 확인해야 한다.
+
+오리진에서 실제 클라이언트 IP를 읽는 방식도 다르다. Cloudflare는 `CF-Connecting-IP`에 IP만 담는다.
+
+CloudFront는 `CloudFront-Viewer-Address` 헤더에 `IP:포트` 형태로 담는데, 위치 헤더이므로 Origin Request Policy에 넣어야 오리진에 전달된다. 값이 `198.51.100.10:46532` 형태라서 그대로 IP로 쓰면 안 된다.
+
+IPv6 클라이언트는 `[2001:db8::1]:46532`처럼 대괄호가 붙을 수 있어 `split(':')`으로 자르면 깨진다.
 
 ```javascript
 // Node.js 오리진 (Express). 어느 CDN 뒤에 있는지에 따라 헤더가 갈린다
@@ -427,7 +497,11 @@ function clientIp(req) {
 }
 ```
 
-이 함수에는 보안 문제가 있다. 두 헤더 모두 클라이언트가 직접 보내면 위조된다. 오리진이 CDN 대역 외에서도 열려 있으면 `CF-Connecting-IP: 1.2.3.4`를 직접 박아 보내는 것만으로 IP 기반 접근 제어와 레이트 리밋을 우회한다. 오리진은 CDN이 알려진 대역에서 온 요청에서만 이 헤더를 신뢰해야 한다. CloudFront 쪽은 CloudFront 관리형 프리픽스 리스트를 보안 그룹에 걸고, Cloudflare 쪽은 공개된 IP 대역 또는 Authenticated Origin Pulls를 쓴다.
+이 함수에는 보안 문제가 있다. 두 헤더 모두 클라이언트가 직접 보내면 위조된다.
+
+오리진이 CDN 대역 외에서도 열려 있으면 `CF-Connecting-IP: 1.2.3.4`를 직접 박아 보내는 것만으로 IP 기반 접근 제어와 레이트 리밋을 우회한다.
+
+오리진은 CDN이 알려진 대역에서 온 요청에서만 이 헤더를 신뢰해야 한다. CloudFront 쪽은 CloudFront 관리형 프리픽스 리스트를 보안 그룹에 걸고, Cloudflare 쪽은 공개된 IP 대역 또는 Authenticated Origin Pulls를 쓴다.
 
 오리진에서 헤더를 믿어도 되는 조건은 아래 flowchart처럼 출발지 검증이 먼저다.
 
@@ -443,7 +517,7 @@ flowchart TD
 
 Cloudflare에서 CloudFront로, 또는 반대 방향으로 전환할 때 캐시 전파가 겹치는 구간이 생긴다. 이 구간 동안 stale 콘텐츠가 살아있는 시간을 미리 계산하고 들어가지 않으면 배포 직후 일부 사용자가 옛 파일을 받는 상황이 발생한다.
 
-**최대 stale 지속 시간 계산**
+### 최대 stale 지속 시간 계산
 
 시나리오: Cloudflare → CloudFront 전환, 동시에 오리진 콘텐츠 변경
 
@@ -451,7 +525,9 @@ Cloudflare에서 CloudFront로, 또는 반대 방향으로 전환할 때 캐시 
 최대 stale 지속 시간 = DNS TTL + 기존 CDN 잔여 캐시 TTL
 ```
 
-DNS TTL이 300초이고 Cloudflare 엣지 캐시 TTL이 600초라면, DNS 변경 후 최대 900초(15분) 동안 일부 요청이 stale을 반환할 수 있다. DNS가 바뀌어도 Cloudflare IP를 캐싱한 클라이언트는 DNS TTL이 만료될 때까지 Cloudflare를 계속 바라보고, 그 사이 Cloudflare 엣지 캐시에 남아있는 콘텐츠는 캐시 TTL이 다할 때까지 살아있다.
+DNS TTL이 300초이고 Cloudflare 엣지 캐시 TTL이 600초라면, DNS 변경 후 최대 900초(15분) 동안 일부 요청이 stale을 반환할 수 있다.
+
+DNS가 바뀌어도 Cloudflare IP를 캐싱한 클라이언트는 DNS TTL이 만료될 때까지 Cloudflare를 계속 바라보고, 그 사이 Cloudflare 엣지 캐시에 남아있는 콘텐츠는 캐시 TTL이 다할 때까지 살아있다.
 
 전환 전 준비 순서:
 
@@ -470,11 +546,13 @@ flowchart LR
     D --> E["stale 구간은<br/>DNS TTL 60초 정도"]
 ```
 
-**이중 캐시 구성에서의 TTL 중첩**
+### 이중 캐시 구성에서의 TTL 중첩
 
 Cloudflare를 앞에 두고 CloudFront를 오리진으로 쓰는 구성을 가끔 본다. 이 경우 TTL이 두 겹으로 쌓인다.
 
-오리진의 `max-age=300`이 CloudFront에 캐시되면, Cloudflare는 CloudFront에서 내려온 `Cache-Control: max-age=300` 기준으로 다시 캐시한다. 오리진 콘텐츠를 바꾼 뒤 CloudFront 캐시를 퍼지해도 Cloudflare 캐시에 남아있는 건 별도로 퍼지해야 한다. 퍼지를 빠뜨리면 Cloudflare 캐시 TTL(최대 300초)만큼 stale이 계속 나간다.
+오리진의 `max-age=300`이 CloudFront에 캐시되면, Cloudflare는 CloudFront에서 내려온 `Cache-Control: max-age=300` 기준으로 다시 캐시한다. 오리진 콘텐츠를 바꾼 뒤 CloudFront 캐시를 퍼지해도 Cloudflare 캐시에 남아있는 건 별도로 퍼지해야 한다.
+
+퍼지를 빠뜨리면 Cloudflare 캐시 TTL(최대 300초)만큼 stale이 계속 나간다.
 
 아래 시퀀스는 오리진 콘텐츠를 바꾼 뒤 CloudFront 퍼지만 실행한 경우를 보여 준다. Cloudflare 엣지에 남은 사본이 TTL 동안 그대로 나가는 부분을 보면 된다.
 
@@ -500,13 +578,19 @@ sequenceDiagram
     Note over CFL: Cloudflare 퍼지를 빠뜨리면<br/>TTL이 끝날 때까지 v1이 나간다
 ```
 
-CloudFront가 응답에 붙이는 `Age`를 Cloudflare가 TTL 계산에 반영하는지는 Edge TTL 설정에 따라 다르다. 반영하지 않으면 CloudFront에서 이미 250초 묵은 객체를 받은 Cloudflare가 다시 300초를 살려서, 최악의 경우 오리진 변경 후 550초 가까이 옛 파일이 나간다. 이 동작은 규칙마다 확인해야 하고, 확인 전에는 두 계층의 TTL을 더한 값을 stale 상한으로 잡는다. 퍼지 자동화는 두 곳 모두 호출하는 스크립트로 묶어서 CloudFront 퍼지가 끝난 뒤 Cloudflare 퍼지를 하는 순서로 짠다. 순서가 반대면 Cloudflare가 다시 채우는 순간 CloudFront에 남은 옛 사본을 가져간다.
+CloudFront가 응답에 붙이는 `Age`를 Cloudflare가 TTL 계산에 반영하는지는 Edge TTL 설정에 따라 다르다. 반영하지 않으면 CloudFront에서 이미 250초 묵은 객체를 받은 Cloudflare가 다시 300초를 살려서, 최악의 경우 오리진 변경 후 550초 가까이 옛 파일이 나간다.
+
+이 동작은 규칙마다 확인해야 하고, 확인 전에는 두 계층의 TTL을 더한 값을 stale 상한으로 잡는다.
+
+퍼지 자동화는 두 곳 모두 호출하는 스크립트로 묶어서 CloudFront 퍼지가 끝난 뒤 Cloudflare 퍼지를 하는 순서로 짠다. 순서가 반대면 Cloudflare가 다시 채우는 순간 CloudFront에 남은 옛 사본을 가져간다.
 
 콘텐츠 변경이 잦은 서비스에서 이중 캐시 구성을 피해야 하는 이유가 여기 있다. 캐시 계층이 하나 늘어날 때마다 퍼지해야 하는 대상도 하나 늘어난다.
 
 ## 실무 선택 기준
 
 분기점은 네 가지다. AWS 의존도, 월 대역폭 규모, 엣지 로직 비중, WAF를 누가 운영하는지다.
+
+아래 flowchart는 이 네 가지를 위에서부터 차례로 물어 가며 결론에 이르는 순서를 보여 준다.
 
 ```mermaid
 flowchart TD
@@ -525,7 +609,7 @@ flowchart TD
 
 WAF 운영 주체는 기술보다 조직 문제로 갈린다. 보안팀이 AWS WAF 로그와 규칙 변경 이력을 이미 CloudWatch·S3에 쌓고 있다면 Cloudflare로 옮기는 순간 감사 경로가 둘이 된다. 반대로 AWS 계정을 개발팀이 쥐고 있고 보안 규칙을 빨리 바꿔야 한다면 Cloudflare 대시보드가 반복 속도가 빠르다.
 
-**Cloudflare가 맞는 경우:**
+### Cloudflare가 맞는 경우
 
 AWS를 쓰지 않거나, 멀티 클라우드로 운영하는 경우. DNS를 Cloudflare로 옮기면 CDN과 WAF가 자동으로 붙어 오는 구조라 초기 설정이 단순하다.
 
@@ -533,7 +617,7 @@ AWS를 쓰지 않거나, 멀티 클라우드로 운영하는 경우. DNS를 Clou
 
 Workers로 엣지 로직을 많이 써야 할 때. A/B 테스트, 지역별 콘텐츠 분기, 엣지 캐시 커스터마이징을 코드로 제어하고 싶은 경우.
 
-**CloudFront가 맞는 경우:**
+### CloudFront가 맞는 경우
 
 이미 S3, ALB, API Gateway를 쓰고 있고, 이것들을 CDN 뒤에 놓는 게 주목적인 경우. OAC로 S3 버킷을 닫아두는 패턴이 잘 맞는다.
 
