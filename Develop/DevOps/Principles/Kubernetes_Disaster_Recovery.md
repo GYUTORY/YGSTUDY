@@ -1,7 +1,7 @@
 ---
 title: 쿠버네티스 클러스터 재해 복구
 tags: [kubernetes, devops]
-updated: 2026-07-21
+updated: 2026-12-01
 ---
 
 # 쿠버네티스 클러스터 재해 복구
@@ -10,7 +10,9 @@ updated: 2026-07-21
 
 쿠버네티스 클러스터가 무너지는 패턴은 여러 가지지만, 실무에서 가장 자주 보는 경우는 세 가지다. 노드가 줄줄이 죽어 컨트롤 플레인 쿼럼이 깨지는 경우, etcd 데이터 디렉토리가 손상되는 경우, 그리고 누군가 실수로 프로덕션 네임스페이스를 날리는 경우다.
 
-일반 인프라 DR과 결정적으로 다른 점은 복구해야 하는 레이어가 두 개라는 점이다. 클러스터 자체(컨트롤 플레인, etcd 상태)와 워크로드(Deployment, Service, ConfigMap, PersistentVolume 위의 데이터)가 서로 다른 방식으로 손상된다. 클러스터를 살려도 워크로드 데이터가 날아갈 수 있고, 워크로드를 살려도 클러스터 설정이 달라서 그대로 못 쓰는 경우도 생긴다. 두 레이어를 각각 어떻게 백업하고 복원하는지 이해해야 DR 계획이 실제로 작동한다.
+일반 인프라 DR과 결정적으로 다른 점은 복구해야 하는 레이어가 두 개라는 점이다. 클러스터 자체(컨트롤 플레인, etcd 상태)와 워크로드(Deployment, Service, ConfigMap, PersistentVolume 위의 데이터)가 서로 다른 방식으로 손상된다.
+
+클러스터를 살려도 워크로드 데이터가 날아갈 수 있고, 워크로드를 살려도 클러스터 설정이 달라서 그대로 못 쓰는 경우도 생긴다. 두 레이어를 각각 어떻게 백업하고 복원하는지 이해해야 DR 계획이 실제로 작동한다.
 
 복구 전략을 한 줄로 정리하면 이렇다. etcd 스냅샷으로 클러스터 상태를 복원하고, Velero로 워크로드와 볼륨 데이터를 복원한다. 둘 다 있어야 완전한 복구가 가능하다.
 
@@ -94,7 +96,7 @@ done
 
 복원은 백업보다 훨씬 조심스럽다. 잘못 복원하면 기존에 살아 있던 데이터도 날아간다. 순서를 정확히 지켜야 한다.
 
-**복원 전 필수 확인 사항**
+복원 전에 확인할 것이 세 가지 있다.
 
 - 복원할 스냅샷의 revision이 현재 etcd revision보다 오래된 것인지 확인한다. 최신 스냅샷 기준으로 복원해야 데이터 손실이 최소화된다.
 - etcd 클러스터 멤버가 몇 개인지 확인한다. 멤버가 3개면 세 곳 모두 동시에 복원해야 한다. 하나만 복원하면 나머지 두 멤버가 쿼럼을 유지하면서 복원된 멤버를 뒤집어 버린다.
@@ -302,7 +304,9 @@ initContainers:
 
 ### 5.1 흔히 빠지는 클러스터 내부 의존성
 
-**Custom Resource Definition (CRD)**: CRD가 없으면 그 타입의 CR을 복원해도 "unknown resource" 오류가 난다. Prometheus의 `ServiceMonitor`, Istio의 `VirtualService`, cert-manager의 `Certificate` 같은 것들이 여기 해당한다. Velero가 CRD도 백업하긴 하지만, CRD를 별도로 설치해야 하는 경우 순서가 꼬인다. `--include-cluster-resources=true` 옵션을 명시하지 않으면 Velero가 CRD를 건너뛴다.
+**Custom Resource Definition (CRD)**: CRD가 없으면 그 타입의 CR을 복원해도 "unknown resource" 오류가 난다. Prometheus의 `ServiceMonitor`, Istio의 `VirtualService`, cert-manager의 `Certificate` 같은 것들이 여기 해당한다.
+
+Velero가 CRD도 백업하긴 하지만, CRD를 별도로 설치해야 하는 경우 순서가 꼬인다. `--include-cluster-resources=true` 옵션을 명시하지 않으면 Velero가 CRD를 건너뛴다.
 
 ```bash
 # 복원 후 CRD 확인
@@ -312,7 +316,9 @@ kubectl get crd | grep -E "cert-manager|istio|monitoring"
 kubectl apply -f https://github.com/cert-manager/cert-manager/releases/download/v1.14.0/cert-manager.crds.yaml
 ```
 
-**Admission Webhook**: ValidatingWebhookConfiguration, MutatingWebhookConfiguration이 복원됐는데 해당 웹훅 서버가 아직 안 떴으면, 모든 리소스 생성이 막힌다. 웹훅이 unavailable 상태면 쿠버네티스는 기본 동작에 따라 허용하거나 거부한다. 거부로 설정된 웹훅이 죽어 있으면 아무것도 만들 수가 없다. 이 상황에서는 웹훅을 먼저 살리거나, 임시로 웹훅 오브젝트를 지우고 의존 파드를 띄운 다음 다시 등록한다.
+**Admission Webhook**: ValidatingWebhookConfiguration, MutatingWebhookConfiguration이 복원됐는데 해당 웹훅 서버가 아직 안 떴으면, 모든 리소스 생성이 막힌다. 웹훅이 unavailable 상태면 쿠버네티스는 기본 동작에 따라 허용하거나 거부한다. 거부로 설정된 웹훅이 죽어 있으면 아무것도 만들 수가 없다.
+
+이 상황에서는 웹훅을 먼저 살리거나, 임시로 웹훅 오브젝트를 지우고 의존 파드를 띄운 다음 다시 등록한다.
 
 ```bash
 # 웹훅 목록 확인
@@ -333,7 +339,9 @@ kubectl get storageclass
 
 ### 5.2 외부 의존성
 
-**이미지 레지스트리**: 사설 레지스트리를 쓴다면 새 클러스터에서도 그 레지스트리에 접근할 수 있어야 한다. ImagePullSecret이 복원됐는지, 그리고 그 Secret에 담긴 자격증명이 아직 유효한지 확인한다. 자격증명이 만료됐거나 레지스트리 자체가 새 클러스터 IP를 모르면 이미지를 못 당긴다.
+**이미지 레지스트리**: 사설 레지스트리를 쓴다면 새 클러스터에서도 그 레지스트리에 접근할 수 있어야 한다. ImagePullSecret이 복원됐는지, 그리고 그 Secret에 담긴 자격증명이 아직 유효한지 확인한다.
+
+자격증명이 만료됐거나 레지스트리 자체가 새 클러스터 IP를 모르면 이미지를 못 당긴다.
 
 ```bash
 # ImagePullSecret 확인
@@ -359,13 +367,13 @@ kubectl describe pod <pod-name> -n production | grep -A 5 Events
 
 AWS Route 53의 Failover Routing, GCP의 Cloud DNS + 헬스체크 조합이 대표적이다.
 
-```
-클라이언트
-    │
-    ▼
-Route 53 (Failover Routing)
-    ├── PRIMARY: ap-northeast-2 클러스터 인그레스 (헬스체크 통과 시)
-    └── SECONDARY: us-east-1 클러스터 인그레스 (PRIMARY 실패 시)
+아래 도식은 클라이언트 요청이 Route 53을 거쳐 헬스체크 결과에 따라 Primary 또는 Secondary 인그레스로 가는 흐름을 보여준다.
+
+```mermaid
+flowchart TD
+    C[클라이언트] --> R[Route 53 Failover Routing]
+    R -->|헬스체크 통과 시| P[PRIMARY: ap-northeast-2 클러스터 인그레스]
+    R -->|PRIMARY 실패 시| S[SECONDARY: us-east-1 클러스터 인그레스]
 ```
 
 설계 시 고려할 점:
@@ -377,11 +385,14 @@ Route 53 (Failover Routing)
 
 멀티 클러스터를 운영할 때 두 클러스터를 항상 같은 상태로 유지하는 게 핵심이다. 수동으로 맞추는 건 금세 어긋난다. ArgoCD나 Flux 같은 GitOps 도구를 쓰면 Git 레포지토리를 단일 진실 출처(single source of truth)로 두고, 두 클러스터가 모두 거기서 동기화된다.
 
-```
-Git 레포지토리 (애플리케이션 매니페스트)
-    │
-    ├── ArgoCD (Primary 클러스터)  →  Primary 클러스터에 적용
-    └── ArgoCD (Secondary 클러스터) →  Secondary 클러스터에 적용
+아래 도식은 하나의 Git 레포지토리를 두 클러스터의 ArgoCD가 각각 읽어 자기 클러스터에 적용하는 구조를 보여준다.
+
+```mermaid
+flowchart TD
+    G[Git 레포지토리: 애플리케이션 매니페스트] --> A1[ArgoCD: Primary 클러스터]
+    G --> A2[ArgoCD: Secondary 클러스터]
+    A1 --> K1[Primary 클러스터에 적용]
+    A2 --> K2[Secondary 클러스터에 적용]
 ```
 
 이 구성에서 Secondary는 Primary와 동일한 워크로드가 항상 배포된 상태다. 페일오버는 트래픽만 넘기면 된다. 배포 지연도 없고, 의존성 누락도 없다. 대신 Secondary에도 컴퓨팅 비용이 발생한다.
@@ -430,16 +441,12 @@ spec:
 
 두 번째는 클러스터 내 DB를 리전 간 복제로 연결하는 것이다. MySQL의 비동기 replication, PostgreSQL의 streaming replication을 리전 간에 구성한다. 비동기라서 복제 지연이 있고, 페일오버 시 그 지연만큼 데이터가 유실될 수 있다. 구성도 복잡하다. 데이터를 클러스터 안에 두어야 하는 규정 때문이 아니라면, 매니지드 DB를 쓰는 게 낫다.
 
-```
-[외부 DB 활용 패턴]
+아래 도식은 두 클러스터의 앱 파드가 클러스터 밖의 RDS Multi-AZ 하나를 공유하는 구조를 보여준다.
 
-Primary 클러스터   Secondary 클러스터
-     앱 파드  ←───→  앱 파드
-       │                │
-       └────────┬───────┘
-                ▼
-         RDS Multi-AZ
-         (두 클러스터가 공유)
+```mermaid
+flowchart TD
+    A1[Primary 클러스터 앱 파드] --> D[RDS Multi-AZ: 두 클러스터가 공유]
+    A2[Secondary 클러스터 앱 파드] --> D
 ```
 
 ---
