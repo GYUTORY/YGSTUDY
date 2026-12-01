@@ -1,14 +1,18 @@
 ---
 title: WSL2 (Windows Subsystem for Linux)
 tags: [linux, docker, devops]
-updated: 2026-04-28
+updated: 2026-12-01
 ---
 
 # WSL2 (Windows Subsystem for Linux)
 
 ## 개요
 
-WSL은 Windows에서 리눅스 바이너리를 그대로 실행하기 위한 호환 계층이다. 1세대(WSL1)는 NT 커널 위에 리눅스 시스템 콜을 매핑하는 방식이라 ext4 파일시스템도, 진짜 리눅스 커널도 없었다. 그래서 ptrace, fanotify, eBPF 같은 기능이 빠져 있었고 Docker가 동작하지 않았다. WSL2부터는 경량 Hyper-V 가상머신 안에서 진짜 리눅스 커널이 돈다. 따라서 WSL2의 정체는 "최적화된 가상머신"에 가깝다.
+WSL은 Windows에서 리눅스 바이너리를 그대로 실행하기 위한 호환 계층이다. 1세대(WSL1)는 NT 커널 위에 리눅스 시스템 콜을 매핑하는 방식이라 ext4 파일시스템도, 진짜 리눅스 커널도 없었다.
+
+그래서 ptrace, fanotify, eBPF 같은 기능이 빠져 있었고 Docker가 동작하지 않았다. WSL2부터는 경량 Hyper-V 가상머신 안에서 진짜 리눅스 커널이 돈다.
+
+따라서 WSL2의 정체는 "경량 가상머신"에 가깝다.
 
 이 문서는 WSL2를 기준으로 한다. 실무에서 Windows 워크스테이션을 개발 환경으로 쓸 때 가장 많이 부딪히는 항목들 — 파일시스템 성능, 네트워킹, 메모리 미반환, 디스크 비대화 — 를 실제 트러블슈팅 경험과 함께 정리했다.
 
@@ -16,21 +20,37 @@ WSL은 Windows에서 리눅스 바이너리를 그대로 실행하기 위한 호
 
 ### 경량 가상머신과 Hyper-V
 
-WSL2는 윈도우의 가상화 플랫폼(Virtual Machine Platform) 기능과 Hyper-V의 일부를 사용한다. 정확히는 Hyper-V Manager에 노출되는 "전체" Hyper-V가 아니라 "Hyper-V 하이퍼바이저 플랫폼(HvPlatform)"이라는 부분 집합을 쓴다. 그래서 Windows 11 Home에서도 WSL2가 동작한다. 다만 VirtualBox나 VMware Workstation 같은 다른 하이퍼바이저와 충돌하던 시기가 길었다. VMware 16 이상, VirtualBox 6.1 이상에서는 Hyper-V Platform API를 사용해 같이 돌릴 수 있게 되었지만 성능은 네이티브보다 떨어진다.
+WSL2는 윈도우의 가상화 플랫폼(Virtual Machine Platform) 기능과 Hyper-V의 일부를 사용한다. 정확히는 Hyper-V Manager에 노출되는 "전체" Hyper-V가 아니라 "Hyper-V 하이퍼바이저 플랫폼(HvPlatform)"이라는 부분 집합을 쓴다.
 
-WSL2 가상머신은 부팅 시 자동으로 켜지지 않고, `wsl.exe`로 첫 명령을 실행하거나 배포판 셸을 열 때 시작된다. 모든 WSL2 배포판은 단일 가상머신 안에 PID 1을 공유한다. 배포판마다 별도 VM이 뜨는 게 아니라 하나의 커널 위에서 chroot 비슷한 격리로 분리된다고 이해하면 맞다. 이 점 때문에 한 배포판에서 `sysctl`로 커널 파라미터를 바꾸면 다른 배포판에도 영향이 간다.
+그래서 Windows 11 Home에서도 WSL2가 동작한다. 다만 VirtualBox나 VMware Workstation 같은 다른 하이퍼바이저와 충돌하던 시기가 길었다.
+
+VMware 16 이상, VirtualBox 6.1 이상에서는 Hyper-V Platform API를 사용해 같이 돌릴 수 있게 되었지만 성능은 네이티브보다 떨어진다.
+
+WSL2 가상머신은 부팅 시 자동으로 켜지지 않고, `wsl.exe`로 첫 명령을 실행하거나 배포판 셸을 열 때 시작된다. 모든 WSL2 배포판은 단일 가상머신 안에 PID 1을 공유한다.
+
+배포판마다 별도 VM이 뜨는 게 아니라 하나의 커널 위에서 chroot 비슷한 격리로 분리된다고 이해하면 맞다. 이 점 때문에 한 배포판에서 `sysctl`로 커널 파라미터를 바꾸면 다른 배포판에도 영향이 간다.
 
 ### WSL 커널
 
-WSL2 커널은 마이크로소프트가 별도로 빌드해 배포한다. `uname -r`을 찍으면 `5.15.146.1-microsoft-standard-WSL2` 같은 식으로 나온다. 일반 우분투 커널과 달리 시스템콜 번역, Hyper-V 통합 서비스, 9P 클라이언트, hv_sock 같은 모듈이 사전에 들어가 있다. 커널 소스는 GitHub의 WSL2-Linux-Kernel 저장소에 공개되어 있고, 직접 빌드해 `.wslconfig`의 `kernel=` 옵션으로 지정해 쓸 수도 있다. eBPF가 필요한 작업(예: cilium, bcc-tools)을 할 때 기본 커널의 CONFIG 옵션이 부족하면 직접 빌드해야 한다.
+WSL2 커널은 마이크로소프트가 별도로 빌드해 배포한다. `uname -r`을 찍으면 `5.15.146.1-microsoft-standard-WSL2` 같은 식으로 나온다.
+
+일반 우분투 커널과 달리 시스템콜 번역, Hyper-V 통합 서비스, 9P 클라이언트, hv_sock 같은 모듈이 사전에 들어가 있다. 커널 소스는 GitHub의 WSL2-Linux-Kernel 저장소에 공개되어 있고, 직접 빌드해 `.wslconfig`의 `kernel=` 옵션으로 지정해 쓸 수도 있다.
+
+eBPF가 필요한 작업(예: cilium, bcc-tools)을 할 때 기본 커널의 CONFIG 옵션이 부족하면 직접 빌드해야 한다.
 
 ### WSLg (GUI)
 
-WSLg는 리눅스 GUI 앱을 윈도우에서 네이티브 창처럼 띄워주는 컴포넌트다. 내부적으로는 Weston(Wayland 컴포지터)과 FreeRDP 클라이언트, PulseAudio가 결합된 구조다. 사용자가 GUI 앱을 실행하면 Weston이 창을 그리고, RDP 프로토콜을 통해 윈도우의 RDP 클라이언트(mstsc 동일 라이브러리)가 그 창을 받아서 데스크톱에 띄운다. 그래서 WSLg는 별도 X 서버를 설치할 필요 없이 그냥 동작한다. 다만 `WAYLAND_DISPLAY`, `DISPLAY` 환경변수가 자동으로 잡히므로 X11 앱과 Wayland 앱 모두 가능하다.
+WSLg는 리눅스 GUI 앱을 윈도우에서 네이티브 창처럼 띄워주는 컴포넌트다. 내부적으로는 Weston(Wayland 컴포지터)과 FreeRDP 클라이언트, PulseAudio가 결합된 구조다.
 
-GPU 가속이 필요한 GUI(전자, IDE 등)는 dxg(DirectX Graphics Kernel) 드라이버를 통해 윈도우 측 GPU에 접근한다. 이게 후술할 GPU 패스스루의 동일한 경로다.
+사용자가 GUI 앱을 실행하면 Weston이 창을 그리고, RDP 프로토콜로 윈도우의 RDP 클라이언트(mstsc 동일 라이브러리)가 그 창을 받아서 데스크톱에 띄운다. 그래서 WSLg는 별도 X 서버를 설치할 필요 없이 그냥 동작한다.
+
+다만 `WAYLAND_DISPLAY`, `DISPLAY` 환경변수가 자동으로 잡히므로 X11 앱과 Wayland 앱 모두 가능하다.
+
+GPU 가속이 필요한 GUI(전자, IDE 등)는 dxg(DirectX Graphics Kernel) 드라이버로 윈도우 측 GPU에 접근한다. 이게 후술할 GPU 패스스루의 동일한 경로다.
 
 ### 전체 구조
+
+아래 도식은 윈도우 호스트와 WSL2 가상머신의 관계를 보여준다. 배포판이 여러 개여도 커널은 하나이고, 호스트에서는 vmmem 프로세스가 가상머신의 메모리를 점유한다.
 
 ```mermaid
 graph TB
@@ -155,7 +175,11 @@ WSL2는 배포판마다 ext4 파일시스템이 들어간 가상 디스크 파�
 
 ### 성능 차이
 
-여기서 실무적으로 중요한 결론이 나온다. WSL2 안에서 작업할 파일은 반드시 리눅스 파일시스템(`~`, `/home`) 안에 두어야 한다. `/mnt/c` 안에서 `git status`, `npm install`, `pip install`을 돌리면 10배에서 100배까지 느려진다. 9P는 RPC 형태로 메타데이터를 주고받기 때문에 작은 파일이 많은 워크로드에서 특히 느리다. node_modules처럼 파일 수만 수만 개인 디렉토리를 9P 위에 두면 `npm ci`가 30분이 걸리는 일을 흔히 본다. 같은 작업을 `~/projects` 안에서 하면 30초로 끝난다.
+여기서 실무적으로 중요한 결론이 나온다. WSL2 안에서 작업할 파일은 반드시 리눅스 파일시스템(`~`, `/home`) 안에 두어야 한다. `/mnt/c` 안에서 `git status`, `npm install`, `pip install`을 돌리면 10배에서 100배까지 느려진다.
+
+9P는 RPC 형태로 메타데이터를 주고받기 때문에 작은 파일이 많은 워크로드에서 특히 느리다. node_modules처럼 파일 수만 수만 개인 디렉토리를 9P 위에 두면 `npm ci`가 30분이 걸리는 일을 흔히 본다.
+
+같은 작업을 `~/projects` 안에서 하면 30초로 끝난다.
 
 반대 방향도 마찬가지다. VSCode를 윈도우에서 열고 `\\wsl$\Ubuntu\...`의 프로젝트를 작업하면 파일 인덱싱이 느려지고 핫 리로드가 깨진다. VSCode Remote-WSL 확장을 써서 VSCode 자체를 WSL 측에서 띄워야 한다(후술).
 
@@ -200,7 +224,9 @@ netsh interface portproxy add v4tov4 listenaddress=0.0.0.0 listenport=8080 conne
 
 ### localhostForwarding
 
-`.wslconfig`의 `localhostForwarding=true`(기본값)는 윈도우에서 `localhost:포트`로 접근하면 자동으로 WSL2의 같은 포트로 연결해주는 기능이다. WSL2 안에서 `python -m http.server 8000`을 띄우고 윈도우 브라우저에서 `http://localhost:8000`로 들어가면 그냥 된다. 가끔 동작이 깨지는데, 거의 다 윈도우의 `Hyper-V Host Compute Service` 또는 `WSL` 서비스가 멈춰서 그렇다. `wsl --shutdown` 한 번이면 회복된다.
+`.wslconfig`의 `localhostForwarding=true`(기본값)는 윈도우에서 `localhost:포트`로 접근하면 자동으로 WSL2의 같은 포트로 연결해주는 기능이다. WSL2 안에서 `python -m http.server 8000`을 띄우고 윈도우 브라우저에서 `http://localhost:8000`로 들어가면 그냥 된다.
+
+가끔 동작이 깨지는데, 거의 다 윈도우의 `Hyper-V Host Compute Service` 또는 `WSL` 서비스가 멈춰서 그렇다. `wsl --shutdown` 한 번이면 회복된다.
 
 ### Mirrored 모드 (Windows 11 22H2+)
 
@@ -316,7 +342,9 @@ systemd가 켜지면 부팅이 약간 느려진다(2~3초). 그리고 `systemd-r
 
 Docker Desktop on Windows의 동작 모델은 두 가지다. 옛날 Hyper-V 백엔드, 그리고 현재 기본인 WSL2 백엔드. WSL2 백엔드는 사실 Docker Desktop이 자체 배포판(`docker-desktop`)을 WSL2에 등록하고 거기서 dockerd를 띄우는 방식이다. `wsl -l -v`를 찍으면 `docker-desktop` 배포판이 보인다.
 
-사용자 배포판(우분투 등)에서 `docker` 명령을 쓸 수 있는 건 Docker Desktop이 통합 옵션으로 docker CLI를 사용자 배포판에 노출해주기 때문이다. Settings > Resources > WSL Integration에서 어느 배포판에 노출할지 고른다. 실제 docker 데몬은 사용자 배포판이 아니라 `docker-desktop` 안에서 돌고, CLI는 `/var/run/docker.sock`을 통해 9P 비슷한 통로로 그 데몬에 붙는다.
+사용자 배포판(우분투 등)에서 `docker` 명령을 쓸 수 있는 건 Docker Desktop이 통합 옵션으로 docker CLI를 사용자 배포판에 노출해주기 때문이다. Settings > Resources > WSL Integration에서 어느 배포판에 노출할지 고른다.
+
+실제 docker 데몬은 사용자 배포판이 아니라 `docker-desktop` 안에서 돌고, CLI는 `/var/run/docker.sock`을 거쳐 9P 비슷한 통로로 그 데몬에 붙는다.
 
 라이선스가 신경 쓰인다면(Docker Desktop은 일정 규모 이상 회사에서 유료다) 대안이 두 개다.
 
@@ -335,7 +363,9 @@ sudo systemctl enable --now docker
 
 ### Podman
 
-Podman은 데몬리스라 systemd 없이도 잘 돌고 라이선스 이슈가 없다. `apt install podman` 한 줄로 끝나고 `docker` alias만 만들어두면 거의 호환된다. rootless 모드를 쓰면 사용자 namespace에서 컨테이너가 뜬다. 단점은 docker-compose 호환이 podman-compose나 quadlet으로 가야 해서 기존 docker-compose.yml이 가끔 엇나간다.
+Podman은 데몬리스라 systemd 없이도 잘 돌고 라이선스 이슈가 없다. `apt install podman` 한 줄로 끝나고 `docker` alias만 만들어두면 거의 호환된다.
+
+rootless 모드를 쓰면 사용자 namespace에서 컨테이너가 뜬다. 단점은 docker-compose 호환이 podman-compose나 quadlet으로 가야 해서 기존 docker-compose.yml이 가끔 엇나간다.
 
 ## GPU / CUDA 패스스루
 
@@ -350,7 +380,11 @@ nvidia-smi
 # +-----------------------------------------------------------------------------+
 ```
 
-`nvidia-smi`가 윈도우 측 드라이버 버전을 보여준다는 점이 진짜 리눅스와 다른 부분이다. 리눅스 커널 모듈(`nvidia.ko`)이 아니라 `dxgkrnl`이 GPU 인터페이스를 잡고 있다. PyTorch, TensorFlow 같은 프레임워크는 cuDNN을 통해 dxgkrnl 위의 CUDA를 그대로 쓴다. 다만 일부 저수준 도구(`nvidia-bug-report.sh`, NCCL의 일부 기능)는 동작하지 않는다. 멀티 GPU 트레이닝을 본격적으로 할 거면 WSL2가 아니라 네이티브 리눅스를 권한다.
+`nvidia-smi`가 윈도우 측 드라이버 버전을 보여준다는 점이 진짜 리눅스와 다른 부분이다. 리눅스 커널 모듈(`nvidia.ko`)이 아니라 `dxgkrnl`이 GPU 인터페이스를 잡고 있다.
+
+PyTorch, TensorFlow 같은 프레임워크는 cuDNN으로 dxgkrnl 위의 CUDA를 그대로 쓴다. 다만 일부 저수준 도구(`nvidia-bug-report.sh`, NCCL의 일부 기능)는 동작하지 않는다.
+
+멀티 GPU 트레이닝을 본격적으로 할 거면 WSL2가 아니라 네이티브 리눅스를 권한다.
 
 Docker 컨테이너에서 GPU를 쓰려면 nvidia-container-toolkit을 설치하고 `--gpus all` 플래그를 준다. WSL2 환경에서도 똑같이 동작한다.
 
@@ -400,7 +434,9 @@ mirrored 모드 + dnsTunneling은 위 세 케이스를 거의 다 자동으로 �
 
 ### 시계 드리프트
 
-이전에는 노트북을 절전했다 깨우면 WSL2 시계가 윈도우와 어긋나서 `git pull`이 "clock skew detected"를 띄우거나 JWT 검증이 실패하는 일이 잦았다. 최신 WSL은 호스트 시계와 자동 동기화가 들어가 거의 사라졌지만 가끔 발생한다. 임시 해결은 `sudo hwclock -s` 또는 `sudo ntpdate pool.ntp.org`. 영구 해결은 `chrony` 설치.
+이전에는 노트북을 절전했다 깨우면 WSL2 시계가 윈도우와 어긋나서 `git pull`이 "clock skew detected"를 띄우거나 JWT 검증이 실패하는 일이 잦았다. 최신 WSL은 호스트 시계와 자동 동기화가 들어가 거의 사라졌지만 가끔 발생한다.
+
+임시 해결은 `sudo hwclock -s` 또는 `sudo ntpdate pool.ntp.org`. 영구 해결은 `chrony` 설치.
 
 ```bash
 sudo apt install chrony
@@ -455,4 +491,6 @@ wsl --manage Ubuntu-22.04 --set-sparse true
 
 ## 마치며
 
-WSL2는 가상머신이라는 점, vmmem이라는 단일 프로세스가 모든 배포판의 메모리를 잡고 있다는 점, 파일시스템 경계(/mnt/c vs ~)가 성능에 결정적이라는 점, 이 세 가지만 머리에 박혀 있어도 대부분의 트러블슈팅이 풀린다. 윈도우 11 22H2 이후의 mirrored 네트워킹과 sparse vhdx, autoMemoryReclaim은 그동안 WSL2의 골치 아픈 부분을 거의 잡아주는 변경이라 가능하면 최신 빌드를 따라가는 게 낫다.
+WSL2는 가상머신이라는 점, vmmem이라는 단일 프로세스가 모든 배포판의 메모리를 잡고 있다는 점, 파일시스템 경계(/mnt/c vs ~)가 성능에 결정적이라는 점, 이 세 가지만 머리에 박혀 있어도 대부분의 트러블슈팅이 풀린다.
+
+윈도우 11 22H2 이후의 mirrored 네트워킹과 sparse vhdx, autoMemoryReclaim은 그동안 WSL2의 골치 아픈 부분을 거의 잡아주는 변경이라 가능하면 최신 빌드를 따라가는 게 낫다.
