@@ -1,7 +1,7 @@
 ---
 title: Linux 보안 하드닝
 tags: [linux, security, devops]
-updated: 2026-04-10
+updated: 2026-12-01
 description: "프로덕션 Linux 서버의 공격 표면을 줄이기 위한 보안 하드닝 설정 가이드"
 ---
 
@@ -68,27 +68,20 @@ ssh -p 2222 deploy@server
 
 일반적인 공개키 인증은 서버의 `authorized_keys`에 각 사용자의 공개키를 등록해야 한다. 서버가 수십 대로 늘어나면 키 배포가 고통이다. SSH CA는 **인증 기관(CA)이 서명한 인증서**를 사용하여 이 문제를 해결한다.
 
-```
-┌──────────────────────────────────────────────────────┐
-│                    SSH CA 인증 흐름                    │
-│                                                      │
-│  [CA 서버]                                            │
-│    │  ca_key (비밀키)                                  │
-│    │  ca_key.pub (공개키)                              │
-│    │                                                  │
-│    ├──서명──→ [사용자 인증서]                            │
-│    │          user_key-cert.pub                       │
-│    │          (유효기간, 허용 principal 포함)             │
-│    │                                                  │
-│    └──배포──→ [서버]                                    │
-│               TrustedUserCAKeys /etc/ssh/ca_key.pub   │
-│               (CA 공개키만 등록하면 끝)                   │
-│                                                      │
-│  접속 시:                                              │
-│  사용자 ──인증서 제시──→ 서버                             │
-│  서버: CA 공개키로 인증서 서명 검증                        │
-│        → 유효기간 확인 → principal 확인 → 접속 허용       │
-└──────────────────────────────────────────────────────┘
+아래 도식은 CA가 사용자 인증서에 서명하고 서버에는 CA 공개키만 배포하는 구조와, 접속할 때 서버가 인증서를 검증하는 순서를 보여준다.
+
+```mermaid
+flowchart TD
+    CA["CA 서버<br/>ca_key (비밀키)<br/>ca_key.pub (공개키)"]
+    CERT["사용자 인증서<br/>user_key-cert.pub<br/>(유효기간, 허용 principal 포함)"]
+    SRV["서버<br/>TrustedUserCAKeys /etc/ssh/ca_key.pub<br/>(CA 공개키만 등록하면 끝)"]
+    CHECK["CA 공개키로 인증서 서명 검증<br/>유효기간 확인<br/>principal 확인"]
+    OK["접속 허용"]
+    CA -->|서명| CERT
+    CA -->|배포| SRV
+    CERT -->|접속 시 사용자가 제시| SRV
+    SRV --> CHECK
+    CHECK --> OK
 ```
 
 **CA 키 생성 및 사용자 인증서 발급**
@@ -163,23 +156,18 @@ deploy
 
 SSH에 TOTP(Time-based One-Time Password) 기반 2FA를 추가하면, 키가 유출되더라도 OTP 없이는 접속할 수 없다.
 
-```
-┌───────────────────────────────────────────────┐
-│              SSH 2FA 인증 흐름                  │
-│                                               │
-│  사용자                          서버           │
-│    │                              │            │
-│    │──(1) SSH 키 인증──────────→  │            │
-│    │                    sshd가 키 검증          │
-│    │                              │            │
-│    │←─(2) OTP 요청────────────── │            │
-│    │              PAM이 TOTP 요청              │
-│    │                              │            │
-│    │──(3) 6자리 코드 입력────────→│            │
-│    │            Google Authenticator 검증      │
-│    │                              │            │
-│    │←─(4) 접속 허용──────────────│            │
-└───────────────────────────────────────────────┘
+아래 도식은 SSH 키 인증을 통과한 뒤 PAM이 OTP를 한 번 더 요구하는 2FA 접속 순서를 보여준다.
+
+```mermaid
+sequenceDiagram
+    participant U as 사용자
+    participant S as 서버
+    U->>S: (1) SSH 키 인증
+    Note over S: sshd가 키 검증
+    S->>U: (2) OTP 요청 (PAM이 TOTP 요청)
+    U->>S: (3) 6자리 코드 입력
+    Note over S: Google Authenticator 검증
+    S-->>U: (4) 접속 허용
 ```
 
 **설치 및 설정**
@@ -246,22 +234,21 @@ sudo timedatectl set-ntp true
 
 SSH 포트를 평소에는 닫아두고, 특정 포트에 순서대로 접속 시도를 하면 SSH 포트를 열어주는 방식이다. 포트 스캔에서 SSH 포트가 아예 보이지 않으므로 공격 대상에서 빠진다.
 
-```
-┌──────────────────────────────────────────────────┐
-│              포트 노킹 동작 방식                    │
-│                                                  │
-│  초기 상태: SSH 포트(2222) 닫힘                     │
-│                                                  │
-│  사용자 → 7000번 포트 노크 (SYN)                    │
-│         → 8000번 포트 노크 (SYN)                   │
-│         → 9000번 포트 노크 (SYN)                   │
-│                                                  │
-│  knockd: 순서 일치 확인                             │
-│         → iptables로 SSH 포트 열기 (30초간)         │
-│                                                  │
-│  사용자 → SSH 2222번 접속                           │
-│         → 30초 후 SSH 포트 다시 닫힘                 │
-└──────────────────────────────────────────────────┘
+아래 도식은 노크 순서가 맞으면 knockd가 iptables로 SSH 포트를 잠깐 열어주는 과정을 보여준다.
+
+```mermaid
+sequenceDiagram
+    participant U as 사용자
+    participant K as knockd
+    participant F as iptables
+    Note over F: 초기 상태, SSH 포트(2222) 닫힘
+    U->>K: 7000번 포트 노크 (SYN)
+    U->>K: 8000번 포트 노크 (SYN)
+    U->>K: 9000번 포트 노크 (SYN)
+    Note over K: 순서 일치 확인
+    K->>F: SSH 포트 열기 (30초간)
+    U->>F: SSH 2222번 접속
+    Note over F: 30초 후 SSH 포트 다시 닫힘
 ```
 
 **knockd 설치 및 설정**
@@ -640,7 +627,7 @@ sudo sysctl -p /etc/sysctl.d/99-security.conf
 
 ## sshd를 재시작하기 전에 확인할 것
 
-SSH 하드닝의 사고는 대부분 "설정을 넣었는데 안 먹거나, 넣자마자 못 들어가는" 두 가지다. 아래는 OpenSSH 10.2p1에서 직접 확인한 것이다.
+SSH 하드닝의 사고는 대부분 "설정을 넣었는데 안 먹거나, 넣자마자 못 들어가는" 두 가지다. 아래 내용은 OpenSSH 10.2p1에서 직접 확인했다.
 
 ### `sshd -t`를 먼저 돌린다
 
@@ -679,7 +666,11 @@ sshd -T -f /etc/ssh/sshd_config | grep -i kbdinteractive # kbdinteractiveauthent
 
 ### 이 문서의 §1-1과 §1-3은 서로 반대다
 
-§1-1은 `ChallengeResponseAuthentication no`, §1-3(2FA)은 `ChallengeResponseAuthentication yes`다. 두 절을 순서대로 적용하면 나중 값이 이긴다고 생각하기 쉽지만 **sshd_config는 먼저 나온 값이 이긴다.** 같은 키를 두 번 쓰면 위의 것이 채택되고 아래는 무시된다. 2FA를 붙일 거면 §1-1의 그 줄을 지우거나 `yes`로 고쳐야 한다. 안 그러면 PAM 모듈은 설치했는데 OTP를 묻지 않는 상태가 된다.
+§1-1은 `ChallengeResponseAuthentication no`, §1-3(2FA)은 `ChallengeResponseAuthentication yes`다. 두 절을 순서대로 적용하면 나중 값이 이긴다고 생각하기 쉽지만 **sshd_config는 먼저 나온 값이 이긴다.**
+
+같은 키를 두 번 쓰면 위의 것이 채택되고 아래는 무시된다. 2FA를 붙일 거면 §1-1의 그 줄을 지우거나 `yes`로 고쳐야 한다.
+
+안 그러면 PAM 모듈은 설치했는데 OTP를 묻지 않는 상태가 된다.
 
 ### `MaxAuthTries 3`과 ssh-agent에 쌓인 키
 
@@ -739,7 +730,7 @@ sudo fail2ban-client status sshd     # currently banned / total failed 숫자가
 
 ### 하드닝 적용 후 확인 사항
 
-하드닝 설정을 적용한 뒤에는 반드시 아래 항목을 확인한다. 설정 실수로 접속이 불가능해지면 물리 콘솔이나 클라우드 콘솔을 통해서만 복구할 수 있다.
+하드닝 설정을 적용한 뒤에는 반드시 아래 항목을 확인한다. 설정 실수로 접속이 불가능해지면 물리 콘솔이나 클라우드 콘솔로만 복구할 수 있다.
 
 - 새 터미널에서 SSH 접속 테스트 (기존 세션 유지한 상태에서)
 - 비밀번호 인증이 실제로 차단되는지 확인
