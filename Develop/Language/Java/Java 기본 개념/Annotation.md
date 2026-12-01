@@ -1,7 +1,7 @@
 ---
 title: "Java Annotation"
 tags: [java, spring, language]
-updated: 2026-05-03
+updated: 2026-12-01
 ---
 
 # Java Annotation
@@ -17,7 +17,7 @@ public String toString() {
 }
 ```
 
-`@Override`는 컴파일러가 부모 클래스에 같은 시그니처의 메서드가 있는지 확인한다. 없으면 컴파일 에러를 낸다. 즉 `@Override`라는 글자 자체가 뭘 하는 게 아니라, 컴파일러 안에 `@Override`를 보면 부모 메서드를 검사하는 로직이 박혀 있는 것이다. 어노테이션의 동작 모델은 다 이런 식이다.
+`@Override`는 컴파일러가 부모 클래스에 같은 시그니처의 메서드가 있는지 확인한다. 없으면 컴파일 에러를 낸다. 즉 `@Override`라는 글자 자체가 뭘 하는 게 아니라, 컴파일러 안에 `@Override`를 보면 부모 메서드를 검사하는 로직이 박혀 있다. 어노테이션의 동작 모델은 다 이런 식이다.
 
 ---
 
@@ -116,7 +116,11 @@ public class UserEntity extends BaseEntity { }
 
 첫째, **클래스에만 동작한다.** `@Target(ElementType.METHOD)`인 어노테이션에 `@Inherited`를 붙여도 메서드 오버라이딩 시에는 전파되지 않는다. 이건 자바 언어 명세상의 결정이다.
 
-둘째, **인터페이스에는 동작하지 않는다.** 클래스 → 클래스 상속에만 작동한다. `implements`로 인터페이스를 구현하는 경우는 무시된다. Spring 같은 프레임워크가 자체적으로 `AnnotatedElementUtils.findMergedAnnotation()` 같은 유틸리티를 제공하는 건 이 한계를 우회하기 위해서다. Spring 안에서는 인터페이스의 어노테이션도 따라 올라가서 찾는다.
+둘째, **인터페이스에는 동작하지 않는다.** 클래스 → 클래스 상속에만 작동한다.
+
+`implements`로 인터페이스를 구현하는 경우는 무시된다. Spring 같은 프레임워크가 자체적으로 `AnnotatedElementUtils.findMergedAnnotation()` 같은 유틸리티를 제공하는 건 이 한계를 우회하기 위해서다.
+
+Spring 안에서는 인터페이스의 어노테이션도 따라 올라가서 찾는다.
 
 ---
 
@@ -131,7 +135,9 @@ public @interface LogExecutionTime {
 }
 ```
 
-`@interface`가 어노테이션 선언이다. `interface`가 아니라 `@interface`라는 점에서 처음에 자주 헷갈린다. 컴파일러는 `@interface`로 선언된 타입을 자동으로 `java.lang.annotation.Annotation` 인터페이스를 상속한 것으로 취급한다. 그래서 `Annotation`을 직접 `extends`할 수는 없고 `@interface` 문법으로만 만들 수 있다.
+`@interface`가 어노테이션 선언이다. `interface`가 아니라 `@interface`라는 점에서 처음에 자주 헷갈린다.
+
+컴파일러는 `@interface`로 선언된 타입을 자동으로 `java.lang.annotation.Annotation` 인터페이스를 상속한 것으로 취급한다. 그래서 `Annotation`을 직접 `extends`할 수는 없고 `@interface` 문법으로만 만들 수 있다.
 
 ### 속성(elements) 정의
 
@@ -295,7 +301,11 @@ public class BuilderProcessor extends AbstractProcessor {
 
 **RoundEnvironment**는 한 라운드 동안의 작업 공간이다. 이번 라운드에서 처리할 어노테이션이 붙은 요소들을 들고 있다.
 
-**Element**는 컴파일 중인 코드의 추상화된 표현이다. `Class`가 아니라 `Element`인 이유는, 프로세서가 동작하는 시점에 클래스가 아직 메모리에 로드되지 않았기 때문이다. 컴파일 중인 소스 코드는 `TypeElement`(클래스), `ExecutableElement`(메서드), `VariableElement`(필드/파라미터) 같은 인터페이스로 표현된다. `getKind()`로 종류를 확인하고 다운캐스트해서 쓴다.
+**Element**는 컴파일 중인 코드의 추상화된 표현이다.
+
+`Class`가 아니라 `Element`인 이유는, 프로세서가 동작하는 시점에 클래스가 아직 메모리에 로드되지 않았기 때문이다.
+
+컴파일 중인 소스 코드는 `TypeElement`(클래스), `ExecutableElement`(메서드), `VariableElement`(필드/파라미터) 같은 인터페이스로 표현된다. `getKind()`로 종류를 확인하고 다운캐스트해서 쓴다.
 
 ### 라운드 개념
 
@@ -309,7 +319,13 @@ public class BuilderProcessor extends AbstractProcessor {
 src/main/resources/META-INF/services/javax.annotation.processing.Processor
 ```
 
-이 파일에 프로세서의 FQCN을 한 줄씩 적는다. javac이 클래스패스에서 이 SPI 파일을 읽고 등록된 프로세서를 자동으로 실행한다. 빌드 도구마다 이 등록을 자동화하는 방법이 다르다. Gradle은 `annotationProcessor` 의존성으로, Maven은 `<annotationProcessorPaths>`로 지정한다. 일반 `implementation`이나 `compile`로 넣으면 동작은 하지만 클래스패스에 의존성이 같이 섞여 들어가는 부작용이 있다.
+이 파일에 프로세서의 FQCN을 한 줄씩 적는다.
+
+javac이 클래스패스에서 이 SPI 파일을 읽고 등록된 프로세서를 자동으로 실행한다.
+
+빌드 도구마다 이 등록을 자동화하는 방법이 다르다. Gradle은 `annotationProcessor` 의존성으로, Maven은 `<annotationProcessorPaths>`로 지정한다.
+
+일반 `implementation`이나 `compile`로 넣으면 동작은 하지만 클래스패스에 의존성이 같이 섞여 들어가는 부작용이 있다.
 
 수동으로 SPI 파일을 만들기 귀찮으면 Google의 `auto-service` 라이브러리에 있는 `@AutoService(Processor.class)`를 붙여 두면 된다. 이 어노테이션 자체가 또 다른 프로세서가 되어 `META-INF/services` 파일을 자동 생성한다. 어노테이션 프로세서로 어노테이션 프로세서 등록을 자동화하는 셈이다.
 
@@ -317,24 +333,22 @@ src/main/resources/META-INF/services/javax.annotation.processing.Processor
 
 ## Lombok 내부 구조
 
-Lombok은 표준 어노테이션 프로세서가 아니다. 정확히는 표준 SPI를 통해 등록되긴 하지만, 안에서 하는 일이 명세를 벗어난다.
+Lombok은 표준 어노테이션 프로세서가 아니다. 정확히는 표준 SPI로 등록되긴 하지만, 안에서 하는 일이 명세를 벗어난다.
 
 표준 프로세서는 새 파일을 "만드는" 것만 허용된다. 이미 컴파일 중인 클래스의 본문에 메서드를 추가하는 것은 명세상 불가능하다. `Filer.createSourceFile()`은 새 파일을 만들 뿐이고, 기존 클래스를 수정하는 API는 제공되지 않는다. 그런데 Lombok의 `@Getter`는 분명히 기존 클래스에 getter를 끼워 넣는다. 어떻게 가능한가.
 
 답은 javac 내부 구조에 직접 손을 댄다는 것이다. javac은 내부적으로 컴파일 중인 코드를 `JCTree`라는 자체 AST 클래스로 들고 있다. 이건 표준 API가 아니라 OpenJDK 구현체의 내부 클래스다. Lombok은 이 `JCTree`에 직접 접근해서 노드를 추가·수정한다.
 
-```
-표준 프로세서 (MapStruct, AutoValue)
-    ↓
-JavaFileObject.createSourceFile()로 새 .java 파일 생성
-    ↓
-javac이 다음 라운드에서 이 파일도 같이 컴파일
+아래 도식은 표준 프로세서와 Lombok이 코드를 만들어 넣는 경로의 차이를 보여준다. 표준 프로세서는 새 파일을 만들어 다음 라운드로 넘기고, Lombok은 같은 클래스의 AST를 그 자리에서 고친다.
 
-Lombok
-    ↓
-JavacAnnotationHandler가 javac의 JCTree에 직접 메서드 노드 추가
-    ↓
-같은 클래스의 AST가 변형된 채로 컴파일 진행
+```mermaid
+flowchart TD
+    subgraph STD["표준 프로세서 (MapStruct, AutoValue)"]
+        A1["JavaFileObject.createSourceFile()로 새 .java 파일 생성"] --> A2["javac이 다음 라운드에서 이 파일도 같이 컴파일"]
+    end
+    subgraph LB["Lombok"]
+        B1["JavacAnnotationHandler가 javac의 JCTree에 직접 메서드 노드 추가"] --> B2["같은 클래스의 AST가 변형된 채로 컴파일 진행"]
+    end
 ```
 
 Lombok 소스 코드를 보면 `JavacAnnotationHandler`(javac용), `EclipseAnnotationHandler`(이클립스 컴파일러용)가 컴파일러별로 따로 구현돼 있다. 각 컴파일러의 내부 AST가 다르기 때문이다. 그래서 Lombok은 사실상 컴파일러마다 별도의 어댑터를 들고 있는 셈이다.
@@ -375,7 +389,9 @@ public class ProductQueryService {
 }
 ```
 
-`@ReadOnlyService`에는 `@Service`가 메타 어노테이션으로 붙어 있다. Spring 컨테이너는 클래스패스 스캔 도중 `ProductQueryService`를 만나면 `@ReadOnlyService` → `@Service`까지 따라 올라가 빈으로 등록한다. `@SpringBootApplication`이 안에 `@Configuration`, `@EnableAutoConfiguration`, `@ComponentScan`을 품고 있는 것도 같은 메커니즘이다.
+`@ReadOnlyService`에는 `@Service`가 메타 어노테이션으로 붙어 있다. Spring 컨테이너는 클래스패스 스캔 도중 `ProductQueryService`를 만나면 `@ReadOnlyService` → `@Service`까지 따라 올라가 빈으로 등록한다.
+
+`@SpringBootApplication`이 안에 `@Configuration`, `@EnableAutoConfiguration`, `@ComponentScan`을 품고 있는 것도 같은 메커니즘이다.
 
 ### MergedAnnotations와 @AliasFor
 
@@ -403,7 +419,9 @@ public class UserService { }
 
 Spring Boot의 자동 설정은 클래스를 직접 로드하지 않고 어노테이션 정보만 읽어야 할 때가 있다. 클래스를 무조건 로드하면 의존성 클래스가 클래스패스에 없을 때 `NoClassDefFoundError`가 터진다. `@ConditionalOnClass`가 동작할 수가 없다.
 
-이 때문에 Spring은 ASM 라이브러리로 `.class` 파일의 바이트코드만 읽어 어노테이션 정보를 추출한다. 그 결과가 `AnnotationMetadata` 객체다. 클래스를 JVM에 로드하지 않은 채로 "이 클래스에 `@Component`가 붙어 있는가"를 답할 수 있다. `ClassPathScanningCandidateComponentProvider`가 클래스패스를 훑을 때 이 방식으로 후보 클래스를 추려 낸다.
+이 때문에 Spring은 ASM 라이브러리로 `.class` 파일의 바이트코드만 읽어 어노테이션 정보를 추출한다. 그 결과가 `AnnotationMetadata` 객체다.
+
+클래스를 JVM에 로드하지 않은 채로 "이 클래스에 `@Component`가 붙어 있는가"를 답할 수 있다. `ClassPathScanningCandidateComponentProvider`가 클래스패스를 훑을 때 이 방식으로 후보 클래스를 추려 낸다.
 
 ### Spring AOP는 동적 프록시다
 
@@ -475,7 +493,9 @@ public class OrderService {
 }
 ```
 
-`@Around("@annotation(logExecutionTime)")`에서 소문자로 시작하는 `logExecutionTime`은 어드바이스 메서드의 파라미터 이름과 정확히 일치해야 한다. 대문자로 시작하는 타입 이름과 헷갈려서 자주 틀린다. 이름이 안 맞으면 빈 등록 시점에 `IllegalArgumentException: error at ::0 formal unbound in pointcut`이 터진다.
+`@Around("@annotation(logExecutionTime)")`에서 소문자로 시작하는 `logExecutionTime`은 어드바이스 메서드의 파라미터 이름과 정확히 일치해야 한다. 대문자로 시작하는 타입 이름과 헷갈려서 자주 틀린다.
+
+이름이 안 맞으면 빈 등록 시점에 `IllegalArgumentException: error at ::0 formal unbound in pointcut`이 터진다.
 
 ### 컨트롤러 파라미터 바인딩
 
@@ -538,12 +558,18 @@ public ResponseEntity<UserResponse> getMyInfo(@CurrentUser User user) {
 
 ## 자주 겪는 실수
 
-**RetentionPolicy를 빠뜨리면 기본값이 CLASS다.** 리플렉션으로 읽으려고 만든 어노테이션인데 `@Retention(RUNTIME)`을 안 붙이면 런타임에 `getAnnotation()`이 항상 `null`을 반환한다. 어노테이션이 분명히 붙어 있는데 안 읽힌다는 증상이라 한참을 헤맨다. 커스텀 어노테이션을 만들 때는 거의 자동으로 `@Retention(RUNTIME)`을 같이 박는 습관을 들이는 게 낫다.
+**RetentionPolicy를 빠뜨리면 기본값이 CLASS다.** 리플렉션으로 읽으려고 만든 어노테이션인데 `@Retention(RUNTIME)`을 안 붙이면 런타임에 `getAnnotation()`이 항상 `null`을 반환한다. 어노테이션이 분명히 붙어 있는데 안 읽힌다는 증상이라 한참을 헤맨다.
+
+커스텀 어노테이션을 만들 때는 거의 자동으로 `@Retention(RUNTIME)`을 같이 박는 습관을 들이는 게 낫다.
 
 **Lombok 어노테이션을 런타임에 읽으려 한다.** `@Getter`, `@Setter`, `@Builder` 모두 SOURCE 정책이라 런타임에는 존재하지 않는다. "이 필드에 `@Getter`가 붙었는지 확인해서…" 같은 발상은 출발부터 틀렸다. 컴파일된 결과(getter 메서드 자체)를 보고 판단해야 한다.
 
 **AOP 어노테이션이 자기 호출에서 안 먹힌다.** `@Transactional`이든 직접 만든 AOP 어노테이션이든 같은 클래스 내부에서 `this.method()`로 부르면 프록시를 거치지 않으니 어노테이션 처리가 모두 무시된다. 단위 테스트에서는 멀쩡히 동작하다가 실제 호출 경로가 꼬였을 때만 문제가 드러나기 때문에 진단이 까다롭다.
 
-**메타 어노테이션을 활용한 커스텀 어노테이션이 표준 리플렉션으로 안 잡힌다.** `@MyService`라는 커스텀 어노테이션 안에 `@Component`를 메타 어노테이션으로 박아 두면, Spring 컨테이너는 잘 인식한다. 하지만 직접 짠 코드에서 `clazz.getAnnotation(Component.class)`로 읽으려 하면 `null`이 나온다. 표준 리플렉션은 메타 어노테이션을 따라 올라가지 않는다. 같은 동작이 필요하면 `AnnotatedElementUtils.findMergedAnnotation()`을 쓰거나 직접 재귀 탐색을 구현해야 한다.
+**메타 어노테이션을 활용한 커스텀 어노테이션이 표준 리플렉션으로 안 잡힌다.** `@MyService`라는 커스텀 어노테이션 안에 `@Component`를 메타 어노테이션으로 박아 두면, Spring 컨테이너는 잘 인식한다. 하지만 직접 짠 코드에서 `clazz.getAnnotation(Component.class)`로 읽으려 하면 `null`이 나온다.
+
+표준 리플렉션은 메타 어노테이션을 따라 올라가지 않는다.
+
+같은 동작이 필요하면 `AnnotatedElementUtils.findMergedAnnotation()`을 쓰거나 직접 재귀 탐색을 구현해야 한다.
 
 **어노테이션 프로세서에서 라운드 개념을 무시하고 무조건 파일을 만든다.** `Attempt to recreate a file for type X` 에러의 정체가 이것이다. 같은 라운드에서 같은 이름의 파일을 두 번 만들거나, 프로세서가 라운드마다 반복 실행되면서 같은 파일을 계속 만들려 할 때 터진다. `processingOver()` 체크나 상태 플래그로 방어해야 한다.
