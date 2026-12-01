@@ -1,7 +1,7 @@
 ---
 title: Docker 컨테이너 보안
 tags: [security, docker, kubernetes]
-updated: 2026-10-08
+updated: 2026-12-01
 ---
 
 # Docker 컨테이너 보안
@@ -47,7 +47,9 @@ flowchart LR
     T4 -.- X8["이미 침투한 뒤의 이상 행위"]
 ```
 
-앞 단계에서 걸러야 비용이 싸다. 스캔에서 걸린 CVE는 Dockerfile 한 줄로 고치지만, 런타임에서 Falco가 잡은 시점에는 이미 침투가 끝난 뒤다. 반대로 앞 단계를 다 통과해도 제로데이는 남기 때문에 런타임 제한(non-root, capability, seccomp)은 따로 걸어야 한다. 런타임 탐지는 [Container Runtime Security — Falco](Container_Runtime_Security_Falco.md)에서 다룬다.
+앞 단계에서 걸러야 비용이 싸다. 스캔에서 걸린 CVE는 Dockerfile 한 줄로 고치지만, 런타임에서 Falco가 잡은 시점에는 이미 침투가 끝난 뒤다.
+
+반대로 앞 단계를 다 통과해도 제로데이는 남기 때문에 런타임 제한(non-root, capability, seccomp)은 따로 걸어야 한다. 런타임 탐지는 [Container Runtime Security — Falco](Container_Runtime_Security_Falco.md)에서 다룬다.
 
 ---
 
@@ -169,9 +171,13 @@ docker run \
   myimage
 ```
 
-`--cap-drop=ALL`만 걸어 보면 어떤 capability가 필요한지는 앱이 알려 준다. 부팅 중 `EPERM`(`Operation not permitted`)이 나는 시스템콜을 `strace -f`로 찾고, 해당 capability를 하나씩 `--cap-add`로 되돌린다. 처음부터 "혹시 모르니" 하고 `--cap-add=SYS_ADMIN`을 넣으면 의미가 없다. `SYS_ADMIN`은 `mount`, 네임스페이스 조작까지 열어서 거의 root와 같다.
+`--cap-drop=ALL`만 걸어 보면 어떤 capability가 필요한지는 앱이 알려 준다. 부팅 중 `EPERM`(`Operation not permitted`)이 나는 시스템콜을 `strace -f`로 찾고, 해당 capability를 하나씩 `--cap-add`로 되돌린다.
 
-Docker 20.10 이상에서는 컨테이너의 `net.ipv4.ip_unprivileged_port_start`가 기본 0이라 non-root가 80 포트를 바인딩할 수 있다(`docker run --rm alpine cat /proc/sys/net/ipv4/ip_unprivileged_port_start`로 확인). 이 경우 `NET_BIND_SERVICE`는 필요 없다. K8s에서는 이 값이 기본으로 풀려 있지 않다.
+처음부터 "혹시 모르니" 하고 `--cap-add=SYS_ADMIN`을 넣으면 의미가 없다. `SYS_ADMIN`은 `mount`, 네임스페이스 조작까지 열어서 거의 root와 같다.
+
+Docker 20.10 이상에서는 컨테이너의 `net.ipv4.ip_unprivileged_port_start`가 기본 0이라 non-root가 80 포트를 바인딩할 수 있다(`docker run --rm alpine cat /proc/sys/net/ipv4/ip_unprivileged_port_start`로 확인). 이 경우 `NET_BIND_SERVICE`는 필요 없다.
+
+K8s에서는 이 값이 기본으로 풀려 있지 않다.
 
 `setcap`으로 바이너리에 파일 capability를 박는 방식은 `--cap-drop=ALL`과 같이 쓰면 깨진다. Docker가 drop한 capability는 프로세스의 bounding set에서 빠지기 때문이다. 같은 조건을 `setpriv`로 재현해 보면 이렇다.
 
@@ -208,7 +214,9 @@ flowchart TD
 
 ## 자원 제한 — fork bomb와 OOM
 
-자원 제한이 없는 컨테이너는 노드 하나를 통째로 죽일 수 있다. 공격자가 아니어도 버그 하나로 같은 상황이 된다. 프로세스를 끝없이 만드는 fork bomb 계열(자식 프로세스를 정리하지 않는 워커, 무한 재시도 `exec`)은 PID 한계에 닿으면 같은 노드의 다른 컨테이너도 `fork`에 실패한다. 메모리 누수는 노드 OOM killer가 어떤 프로세스를 죽일지 고르게 만들어서 kubelet이나 DB 컨테이너가 대신 죽기도 한다.
+자원 제한이 없는 컨테이너는 노드 하나를 통째로 죽일 수 있다. 공격자가 아니어도 버그 하나로 같은 상황이 된다.
+
+프로세스를 끝없이 만드는 fork bomb 계열(자식 프로세스를 정리하지 않는 워커, 무한 재시도 `exec`)은 PID 한계에 닿으면 같은 노드의 다른 컨테이너도 `fork`에 실패한다. 메모리 누수는 노드 OOM killer가 어떤 프로세스를 죽일지 고르게 만들어서 kubelet이나 DB 컨테이너가 대신 죽기도 한다.
 
 | 위협 | 증상 | 막는 설정 (Docker) | K8s |
 |---|---|---|---|
@@ -231,7 +239,9 @@ docker inspect --format '{{.State.OOMKilled}} {{.State.ExitCode}}' <container>
 # true 137
 ```
 
-`--pids-limit`은 값을 너무 낮게 잡으면 정상 앱이 깨진다. JVM은 GC·JIT·커넥션 풀 스레드가 모두 PID를 쓰므로 Java 서비스를 `--pids-limit=50`으로 띄우면 `unable to create new native thread`가 난다. 먼저 `docker stats`의 PIDS 열로 평상시 값을 보고, 그 3~4배 정도로 시작한다. K8s는 PID 제한이 Pod 스펙이 아니라 kubelet 설정이라 클러스터 관리자 권한이 필요하다는 점도 다르다.
+`--pids-limit`은 값을 너무 낮게 잡으면 정상 앱이 깨진다. JVM은 GC·JIT·커넥션 풀 스레드가 모두 PID를 쓰므로 Java 서비스를 `--pids-limit=50`으로 띄우면 `unable to create new native thread`가 난다.
+
+먼저 `docker stats`의 PIDS 열로 평상시 값을 보고, 그 3~4배 정도로 시작한다. K8s는 PID 제한이 Pod 스펙이 아니라 kubelet 설정이라 클러스터 관리자 권한이 필요하다는 점도 다르다.
 
 ---
 
@@ -628,7 +638,9 @@ Error: Error loading shared library ld-linux-x86-64.so.2: No such file or direct
   (needed by /app/node_modules/<패키지>/build/Release/<모듈>.node)
 ```
 
-`.node` 파일이 glibc용 로더(`ld-linux-x86-64.so.2`)를 찾는데 Alpine에는 그 경로가 없다. 빌드 스테이지와 런타임 스테이지의 libc가 다르면 생기는 문제라, 한쪽만 Alpine으로 바꾸지 말고 두 스테이지를 같은 계열(`node:20-alpine` / `node:20-alpine`, 또는 둘 다 `-slim`)로 맞춘다. `apk add gcompat`으로 glibc 호환 계층을 얹어 넘기는 방법도 있지만, 호환 계층 위에서 도는 바이너리는 재현이 어려운 문제를 만들 수 있어서 운영 이미지에는 권하지 않는다.
+`.node` 파일이 glibc용 로더(`ld-linux-x86-64.so.2`)를 찾는데 Alpine에는 그 경로가 없다. 빌드 스테이지와 런타임 스테이지의 libc가 다르면 생기는 문제라, 한쪽만 Alpine으로 바꾸지 말고 두 스테이지를 같은 계열(`node:20-alpine` / `node:20-alpine`, 또는 둘 다 `-slim`)로 맞춘다.
+
+`apk add gcompat`으로 glibc 호환 계층을 얹어 넘기는 방법도 있지만, 호환 계층 위에서 도는 바이너리는 재현이 어려운 문제를 만들 수 있어서 운영 이미지에는 권하지 않는다.
 
 Python의 경우 `python:3.12-alpine`은 wheel이 없어서 native 패키지를 매번 컴파일한다. 빌드 시간이 5배 이상 느려지고 이미지 크기도 결국 비슷해진다. Python은 `python:3.12-slim`이 더 합리적이다.
 
@@ -903,7 +915,9 @@ spec:
 | `capabilities` | X | O |
 | `privileged` | X | O |
 
-`fsGroup`은 Pod 전체에 적용된다. 마운트된 볼륨의 그룹 소유자를 이 GID로 강제로 바꾼다. PVC를 마운트할 때 이걸 안 잡아주면 컨테이너 안의 non-root 유저가 볼륨에 못 쓰는 경우가 흔하다. `fsGroupChangePolicy: OnRootMismatch`를 안 걸면 큰 볼륨에서 마운트할 때마다 모든 파일 권한을 재귀적으로 바꾸느라 Pod 시작이 몇 분씩 걸리기도 한다.
+`fsGroup`은 Pod 전체에 적용된다. 마운트된 볼륨의 그룹 소유자를 이 GID로 강제로 바꾼다.
+
+PVC를 마운트할 때 이걸 안 잡아주면 컨테이너 안의 non-root 유저가 볼륨에 못 쓰는 경우가 흔하다. `fsGroupChangePolicy: OnRootMismatch`를 안 걸면 큰 볼륨에서 마운트할 때마다 모든 파일 권한을 재귀적으로 바꾸느라 Pod 시작이 몇 분씩 걸리기도 한다.
 
 ### Linux Capabilities — 자주 쓰이는 것
 
@@ -980,7 +994,11 @@ flowchart LR
     before ~~~ after
 ```
 
-오른쪽에서 `frontend`에서 `api-server`로 가는 선도 끊겼다는 점을 봐야 한다. `podSelector: {}`로 건 default deny는 네임스페이스의 모든 Pod을 선택하므로 `api-server`의 인바운드도 같이 막힌다. `frontend`를 살리려면 `allow-frontend-to-api` 같은 정책을 하나 더 만들어야 한다. default deny를 먼저 적용하고 서비스가 죽은 뒤에야 이걸 알아채는 경우가 많다. 스테이징에서 먼저 걸고 허용 규칙을 쌓은 다음 운영에 올린다.
+오른쪽에서 `frontend`에서 `api-server`로 가는 선도 끊겼다는 점을 봐야 한다. `podSelector: {}`로 건 default deny는 네임스페이스의 모든 Pod을 선택하므로 `api-server`의 인바운드도 같이 막힌다.
+
+`frontend`를 살리려면 `allow-frontend-to-api` 같은 정책을 하나 더 만들어야 한다. default deny를 먼저 적용하고 서비스가 죽은 뒤에야 이걸 알아채는 경우가 많다.
+
+스테이징에서 먼저 걸고 허용 규칙을 쌓은 다음 운영에 올린다.
 
 패킷 하나가 들어올 때 허용 여부를 가르는 흐름이다. 정책이 하나도 선택하지 않은 Pod은 열려 있고, 한 개라도 선택하면 그 방향은 허용 규칙에 맞는 것만 통과한다.
 
@@ -1080,7 +1098,9 @@ spec:
 
 ## 실무에서 자주 놓치는 것들
 
-**Docker Socket 마운트**: CI에서 Docker-in-Docker를 위해 `/var/run/docker.sock`을 마운트하면 그 컨테이너가 호스트의 모든 컨테이너를 제어한다. 사실상 호스트 루트 권한이다. CI에서는 kaniko 같은 rootless 빌드 도구를 쓴다. 소켓을 이용한 탈출 과정은 [Container Escape](Container_Escape.md)에서 다룬다.
+**Docker Socket 마운트**: CI에서 Docker-in-Docker를 위해 `/var/run/docker.sock`을 마운트하면 그 컨테이너가 호스트의 모든 컨테이너를 제어한다. 사실상 호스트 루트 권한이다.
+
+CI에서는 kaniko 같은 rootless 빌드 도구를 쓴다. 소켓을 이용한 탈출 과정은 [Container Escape](Container_Escape.md)에서 다룬다.
 
 **latest 태그**: `image: myapp:latest`는 어떤 버전이 배포됐는지 추적이 안 된다. 취약점이 있는 이미지가 배포돼도 롤백할 수 없다. SHA digest를 쓰거나, 최소한 버전 태그를 써야 한다.
 
@@ -1095,7 +1115,11 @@ image: myapp:1.2.3
 
 **hostPath 볼륨**: `/`, `/etc`, `/var/run/docker.sock`, `/proc` 같은 경로를 hostPath로 마운트하면 컨테이너에서 호스트 파일시스템을 그대로 본다. 노드의 kubelet 인증서 같은 걸 읽으면 클러스터 전체 권한으로 이어진다. PSS Restricted 레벨에서는 hostPath 자체가 막힌다.
 
-**커널 공유의 한계**: 커널 익스플로잇(예: dirty pipe, dirty cow)이 터지면 컨테이너 격리가 무력화된다. 침투 이후의 이상 행위를 잡는 쪽은 [Container Runtime Security — Falco](Container_Runtime_Security_Falco.md)가 맡는다. 멀티테넌시가 필요한 SaaS나 고객 코드를 실행하는 환경(Lambda, CI runner 같은)에서는 일반 컨테이너 격리만으로 부족하다. gVisor(Google), Kata Containers(VM 기반)가 대안이다. EKS는 노드 그룹별로 RuntimeClass를 다르게 줄 수 있다:
+**커널 공유의 한계**: 커널 익스플로잇(예: dirty pipe, dirty cow)이 터지면 컨테이너 격리가 무력화된다. 침투 이후의 이상 행위를 잡는 쪽은 [Container Runtime Security — Falco](Container_Runtime_Security_Falco.md)가 맡는다.
+
+멀티테넌시가 필요한 SaaS나 고객 코드를 실행하는 환경(Lambda, CI runner 같은)에서는 일반 컨테이너 격리만으로 부족하다. gVisor(Google), Kata Containers(VM 기반)가 대안이다.
+
+EKS는 노드 그룹별로 RuntimeClass를 다르게 줄 수 있다:
 
 ```yaml
 apiVersion: node.k8s.io/v1
