@@ -1,7 +1,7 @@
 ---
 title: DevSecOps
 tags: [security, ci-cd]
-updated: 2026-04-11
+updated: 2026-12-02
 ---
 
 # DevSecOps
@@ -40,7 +40,7 @@ flowchart LR
     K -->|실패| M[취약점 리포트<br/>수정 후 재배포]
 ```
 
-PR 파이프라인에서는 SAST, SCA, Secret Scan만 돌린다. DAST는 시간이 오래 걸리기 때문에 스테이징 배포 후에 별도로 실행하거나 야간 스케줄로 돌린다. 이미지 스캔은 SAST를 통과한 코드에 대해서만 빌드하고 스캔하는 구조가 runner 비용을 아끼는 데 도움이 된다.
+PR 파이프라인에서는 SAST, SCA, Secret Scan만 돌린다. DAST는 시간이 오래 걸리기 때문에 스테이징 배포 후에 별도로 실행하거나 야간 스케줄로 돌린다. 이미지 스캔은 SAST를 통과한 코드만 빌드하고 스캔하는 구조가 runner 비용을 아끼는 데 도움이 된다.
 
 아래는 각 보안 도구가 파이프라인의 어느 시점에 동작하고, 어떤 데이터를 주고받는지 보여주는 아키텍처 구성도다.
 
@@ -111,7 +111,7 @@ SAST(Static Application Security Testing)는 소스 코드를 실행하지 않�
 
 SonarQube는 코드 품질과 보안 취약점을 같이 잡는 도구다. Community Edition은 무료인데, 브랜치 분석이 안 되서 PR 단위 스캔을 하려면 Developer Edition 이상이 필요하다. 이게 꽤 비싸서 소규모 팀은 SonarCloud(SaaS)를 쓰는 경우가 많다.
 
-**GitHub Actions 연동:**
+GitHub Actions 워크플로로 연동한다.
 
 ```yaml
 # .github/workflows/sonar.yml
@@ -143,7 +143,7 @@ jobs:
 
 `sonar.qualitygate.wait=true`를 넣으면 Quality Gate 결과가 나올 때까지 기다리고, 통과 못 하면 파이프라인이 실패한다. 이걸 안 넣으면 스캔만 돌리고 결과는 무시하는 구조가 되는데, 그러면 아무도 안 본다.
 
-**sonar-project.properties 설정:**
+프로젝트 설정은 `sonar-project.properties`에 둔다.
 
 ```properties
 sonar.projectKey=my-project
@@ -193,7 +193,7 @@ semgrep --config=p/java src/
 semgrep --config=.semgrep/ src/
 ```
 
-**커스텀 룰 작성:**
+커스텀 룰은 YAML 파일 하나로 작성한다.
 
 ```yaml
 # .semgrep/custom-rules.yml
@@ -270,7 +270,7 @@ Baseline Scan은 5~10분이면 끝나서 매 배포마다 돌릴 수 있다. Ful
 
 ZAP(Zed Attack Proxy)은 가장 많이 쓰이는 오픈소스 DAST 도구다. CI에서 돌릴 때는 Docker 이미지를 쓴다.
 
-**GitHub Actions에서 Baseline Scan:**
+GitHub Actions에서 Baseline Scan을 돌리는 워크플로다.
 
 ```yaml
 name: DAST
@@ -295,7 +295,7 @@ jobs:
 
 Baseline Scan은 passive scan만 수행한다. 페이지를 크롤링하면서 응답 헤더, 쿠키 설정, 정보 노출 같은 것을 확인하는데, 서버에 부하를 거의 주지 않는다. Full Scan은 active scan까지 하는데, SQL Injection 같은 공격 패턴을 실제로 보내기 때문에 스테이징 환경에서만 돌려야 한다.
 
-**룰 커스터마이징 (.zap/rules.tsv):**
+룰별 처리 방식은 `.zap/rules.tsv`에서 정한다.
 
 ```tsv
 10010	IGNORE	(Cookie No HttpOnly Flag)
@@ -308,7 +308,7 @@ Baseline Scan은 passive scan만 수행한다. 페이지를 크롤링하면서 �
 
 각 룰에 IGNORE, WARN, FAIL을 지정할 수 있다. 처음에 돌리면 수십 개 경고가 뜨는데, 한꺼번에 다 잡으려고 하면 안 된다. FAIL로 잡을 항목을 3~5개만 정하고, 나머지는 WARN으로 돌리면서 점진적으로 줄여나가야 한다.
 
-**Full Scan은 이렇게 따로 돌린다:**
+Full Scan은 별도 스텝으로 따로 돌린다.
 
 ```yaml
       - name: ZAP Full Scan
@@ -365,7 +365,7 @@ jobs:
 
 `ignore-unfixed: true`는 중요하다. 아직 패치 버전이 나오지 않은 취약점까지 잡으면 개발자가 할 수 있는 게 없는데 빌드만 계속 실패하게 된다.
 
-**컨테이너 이미지 스캔:**
+컨테이너 이미지는 빌드한 뒤 별도 스텝으로 스캔한다.
 
 ```yaml
       - name: Build Image
@@ -396,7 +396,7 @@ Snyk은 의존성 취약점 검사에 특화된 SaaS 도구다. 무료 플랜에
 
 Snyk의 편한 점은 취약점을 발견하면 어떤 버전으로 올려야 하는지 알려주고, 자동으로 Fix PR까지 만들어준다는 것이다. 단, 무료 플랜은 private repo에서 제한이 있으니 팀 규모에 따라 Trivy와 병행하는 경우가 많다.
 
-**.snyk 파일로 예외 처리:**
+예외 처리는 `.snyk` 파일로 한다.
 
 ```yaml
 # .snyk
@@ -443,7 +443,7 @@ jobs:
 
 `fetch-depth: 0`이 필수다. 기본값인 1(shallow clone)로 하면 최신 커밋만 보기 때문에 과거에 넣었다가 삭제한 시크릿을 못 잡는다.
 
-**커스텀 설정 (.gitleaks.toml):**
+커스텀 설정은 `.gitleaks.toml`에 둔다.
 
 ```toml
 [allowlist]
@@ -681,7 +681,7 @@ flowchart LR
 
 실무에서 처음 도입할 때 권장하는 단계별 기준:
 
-**1단계 — 도입 초기 (1~2주):**
+1단계인 도입 초기(1~2주)에는 모니터링만 하고 빌드를 차단하지 않는다.
 
 ```yaml
 # 모니터링만, 빌드 차단하지 않음
@@ -691,7 +691,7 @@ severity: 'CRITICAL,HIGH,MEDIUM'
 
 처음에는 빌드를 안 막고 어떤 이슈가 얼마나 나오는지 파악한다. 이 단계를 건너뛰고 바로 차단을 걸면 개발이 멈춘다.
 
-**2단계 — 기준 수립 (2~4주):**
+2단계인 기준 수립(2~4주)에는 Critical만 빌드를 차단한다.
 
 ```yaml
 # Critical만 빌드 차단
@@ -699,7 +699,7 @@ exit-code: '1'
 severity: 'CRITICAL'
 ```
 
-**3단계 — 안정화 후:**
+3단계인 안정화 후에는 Critical과 High를 차단한다.
 
 ```yaml
 # Critical + High 빌드 차단
@@ -842,7 +842,7 @@ High는 즉시 수정이 아니라 SLA 기반으로 처리한다. 보통 팀마�
 
 ## Supply Chain Security
 
-의존성을 통한 공격(Supply Chain Attack)이 늘고 있다. 2024년 xz-utils 백도어 사건처럼, 신뢰하던 라이브러리 자체가 공격 벡터가 되는 경우가 있다.
+의존성을 노린 공격(Supply Chain Attack)이 늘고 있다. 2024년 xz-utils 백도어 사건처럼, 신뢰하던 라이브러리 자체가 공격 벡터가 되는 경우가 있다.
 
 ### SBOM 생성
 
