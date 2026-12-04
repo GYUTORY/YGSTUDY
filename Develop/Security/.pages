@@ -20,6 +20,7 @@ nav:
     - SHA 해시 함수: SHA.md
     - HMAC: HMAC.md
     - 패스워드 해싱: Password_Hashing.md
+    - SHA-256 · bcrypt · PBKDF2 비교: SHA256_bcrypt_PBKDF2_비교.md
     - E2EE 종단간 암호화: End_to_End_Encryption.md
   - 전송 구간 보안:
     - HTTPS & TLS: HTTPS_and_TLS.md
