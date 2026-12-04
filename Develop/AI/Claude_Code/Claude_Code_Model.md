@@ -1,7 +1,7 @@
 ---
 title: Claude Code 모델 선택
 tags: [ai, llm]
-updated: 2026-10-16
+updated: 2026-12-04
 volatility: high
 ---
 
@@ -9,9 +9,13 @@ volatility: high
 
 [Claude 문서](../Claude/Claude.md)에서 API 관점의 모델 비교를, [Claude Code 실전 팁](Claude_Code_Tips.md)에서 모델 선택을 간단히 다뤘다. 이 문서는 **Claude Code 에이전틱 실행 환경에서** 각 모델이 어떻게 다르게 동작하는지, 그리고 어떤 작업에 어떤 모델을 골라야 하는지에 집중한다.
 
-현재 Claude Code에서 고르는 라인업은 Opus 4.8, Opus 4.7, Sonnet 4.6, Haiku 4.5다. 표에서 Opus는 4.8을 기준으로 쓰고, 4.7과 갈리는 곳에만 버전을 따로 적는다. 4.7에서 4.8로 바뀐 내용은 [Claude Opus 4.8](../Claude/Claude_Opus_4_8.md)에 정리돼 있다. Claude Code에서는 모델 이름 뒤에 `[1m]`을 붙여야 1M 창으로 잡히고(§3), Fast 모드가 되는 모델은 CLI 버전마다 다르다(§2).
+현재 Claude Code에서 고르는 라인업은 Opus 4.8, Opus 4.7, Sonnet 4.6, Haiku 4.5다. 표에서 Opus는 4.8을 기준으로 쓰고, 4.7과 갈리는 곳에만 버전을 따로 적는다.
 
-별칭, 환경변수, 설정 파일 우선순위처럼 직접 돌려서 확인한 항목은 Claude Code 2.1.111에서 2026-10-16에 `claude --model X -p ... --output-format json`으로 찍은 결과다. 응답 JSON의 `modelUsage`에 실제로 호출된 모델 ID와 `contextWindow`가 나온다. `/model`과 `/fast`는 헤드리스 `-p`에서 `isn't available in this environment`로 거절돼 실행하지 못했다. 이 둘은 설치된 CLI 소스의 문자열과 키바인딩 표를 읽어서 확인했고, 본문에서 그렇게 구분해 적었다.
+4.7에서 4.8로 바뀐 내용은 [Claude Opus 4.8](../Claude/Claude_Opus_4_8.md)에 정리돼 있다. Claude Code에서는 모델 이름 뒤에 `[1m]`을 붙여야 1M 창으로 잡히고(§3), Fast 모드가 되는 모델은 CLI 버전마다 다르다(§2).
+
+별칭, 환경변수, 설정 파일 우선순위처럼 직접 돌려서 확인한 항목은 Claude Code 2.1.111에서 2026-10-16에 `claude --model X -p ... --output-format json`으로 찍은 결과다. 응답 JSON의 `modelUsage`에 실제로 호출된 모델 ID와 `contextWindow`가 나온다.
+
+`/model`과 `/fast`는 헤드리스 `-p`에서 `isn't available in this environment`로 거절돼 실행하지 못했다. 이 둘은 설치된 CLI 소스의 문자열과 키바인딩 표를 읽어서 확인했고, 본문에서 그렇게 구분해 적었다.
 
 ---
 
@@ -60,7 +64,11 @@ Opus 4.7의 도구 호출 순서:
 
 ### Opus 4.8 — 4.7보다 덜 서두른다
 
-Opus 4.8은 4.7과 같은 자리의 모델이고 단가도 같다. 바뀐 건 도구를 부르는 판단과 추론 길이다. 아래 표는 [Claude Opus 4.8](../Claude/Claude_Opus_4_8.md)에 적힌 변화 중 Claude Code 세션에 걸리는 것만 옮겼다. 이 문서에서 4.7과 4.8을 같은 작업으로 맞비교해 재지는 않았다. 그래서 호출 횟수 차이 같은 수치는 4.8 문서에도 없는 만큼 적지 않는다.
+Opus 4.8은 4.7과 같은 자리의 모델이고 단가도 같다. 바뀐 건 도구를 부르는 판단과 추론 길이다.
+
+아래 표는 [Claude Opus 4.8](../Claude/Claude_Opus_4_8.md)에 적힌 변화 중 Claude Code 세션에 걸리는 것만 옮겼다. 이 문서에서 4.7과 4.8을 같은 작업으로 맞비교해 재지는 않았다.
+
+그래서 호출 횟수 차이 같은 수치는 4.8 문서에도 없는 만큼 적지 않는다.
 
 | | Opus 4.7 | Opus 4.8 |
 |---|---|---|
@@ -107,7 +115,9 @@ Claude Code에서 `/fast`로 토글하거나 설정에서 Fast 모드를 켤 수
 | [Claude Opus 4.7](../Claude/Claude_Opus_4_7.md) 문서 | Opus 4.6 | 4.7 세션에서 `/fast`를 누르면 모델이 4.6으로 바뀌면서 Fast가 켜진다 |
 | [Claude Opus 4.8](../Claude/Claude_Opus_4_8.md) 문서 | Opus 4.8 | 모델이 내려가지 않고 4.8 그대로 출력 속도만 빨라진다 |
 
-2.1.111에서 4.8은 `--model claude-opus-4-8`로 호출은 되지만 Fast 대상이 아니다. 4.8 문서의 서술은 이보다 새로운 CLI 기준으로 읽어야 하고, 새 CLI로는 돌려보지 못했다. 내 환경에서 확인하는 방법은 `/fast`를 입력할 때 나오는 설명문의 괄호 안 모델명을 읽는 것이다. 이 문서의 이전 판은 "Opus 4.6·4.7에서 지원"이라고 적었는데, 4.7은 틀린 서술이었다.
+2.1.111에서 4.8은 `--model claude-opus-4-8`로 호출은 되지만 Fast 대상이 아니다. 4.8 문서의 서술은 이보다 새로운 CLI 기준으로 읽어야 하고, 새 CLI로는 돌려보지 못했다.
+
+내 환경에서 확인하는 방법은 `/fast`를 입력할 때 나오는 설명문의 괄호 안 모델명을 읽는 것이다. 이 문서의 이전 판은 "Opus 4.6·4.7에서 지원"이라고 적었는데, 4.7은 틀린 서술이었다.
 
 속도 말고 품질이 어떻게 달라지는지도 기록이 갈린다. 이전 판은 Fast가 추론 깊이를 일부 줄인다고 적었고, 4.8 문서는 모델이 같으니 품질 특성이 일반 모드와 같다고 적는다. 어느 쪽도 이 문서에서 재보지 않았다. 그래서 "탐색 깊이가 줄어든다"는 서술은 뺐다. 4.6으로 내려가는 환경에서 Fast를 켜면 속도 변화에 모델 세대 변화가 섞이므로, 비교할 때 둘을 분리해서 본다.
 
@@ -156,7 +166,11 @@ Claude Code는 대화가 이어질수록 도구 호출 결과, 파일 내용, �
 | Sonnet 4.6 | 200K | `sonnet[1m]` (구독 계정에서 거절됐다, 아래 참조) | 일반 작업에는 충분. 파일 20~30개 넘으면 자동 압축 시작 |
 | Haiku 4.5 | 200K | — | 동일한 200K지만, 긴 컨텍스트에서 정보 활용 능력이 떨어짐 |
 
-창 크기는 응답 JSON의 `modelUsage.<모델>.contextWindow`로 읽었다. 접미사 없이 부른 `opus`, `claude-opus-4-8`, `sonnet`, `haiku`는 전부 200000이었고, `opus[1m]`과 `claude-opus-4-8[1m]`은 1000000이었다. Opus 4.8 문서는 API에서 1M이 기본이라고 적는다. API 문서의 서술이 틀렸다는 게 아니라, Claude Code가 접미사 없는 호출을 200K로 잡는다는 뜻이다. CLI 소스에 1M 베타 헤더(`context-1m-2025-08-07`)가 따로 있는 걸 보면 `[1m]`일 때 그 헤더를 붙이는 구조로 보인다.
+창 크기는 응답 JSON의 `modelUsage.<모델>.contextWindow`로 읽었다. 접미사 없이 부른 `opus`, `claude-opus-4-8`, `sonnet`, `haiku`는 전부 200000이었고, `opus[1m]`과 `claude-opus-4-8[1m]`은 1000000이었다.
+
+Opus 4.8 문서는 API에서 1M이 기본이라고 적는다. API 문서의 서술이 틀렸다는 게 아니라, Claude Code가 접미사 없는 호출을 200K로 잡는다는 뜻이다.
+
+CLI 소스에 1M 베타 헤더(`context-1m-2025-08-07`)가 따로 있는 걸 보면 `[1m]`일 때 그 헤더를 붙이는 구조로 보인다.
 
 ### 1M 컨텍스트가 실제로 필요한 시점
 
@@ -351,7 +365,11 @@ claude --model claude-opus-4-8
 
 이 문서의 이전 판은 Shift+Tab을 모델 전환 키로 적었다. 2.1.111의 키바인딩 표에서 Shift+Tab은 `chat:cycleMode`, 모델 선택창은 `chat:modelPicker`(Alt+P)다. [플랜모드 문서](Claude_Code_Plan_Mode.md)가 Shift+Tab을 모드 순환으로 적은 것과 맞다. 별칭과 환경변수까지 포함한 지정 방법은 §10에 있다.
 
-세션 중에 모델을 바꾸면 컨텍스트는 유지된다. Sonnet으로 작업하다가 "이 부분은 복잡하니까 Opus로 바꿔야겠다" 싶으면 바로 전환하면 된다. 다만 그 시점부터 대화 이력 전체가 새 모델에게는 처음 보내는 입력이라 캐시 없이 처리된다. Sonnet이 200K 가까이 컨텍스트를 채운 상태에서 Opus로 전환하면 비용 점프가 크다. CLI도 전환할 때 `Switch model? Your next response will be slower and use more tokens`라는 확인창을 띄운다. 실제 숫자는 §14에 있다.
+세션 중에 모델을 바꾸면 컨텍스트는 유지된다. Sonnet으로 작업하다가 "이 부분은 복잡하니까 Opus로 바꿔야겠다" 싶으면 바로 전환하면 된다.
+
+다만 그 시점부터 대화 이력 전체가 새 모델에게는 처음 보내는 입력이라 캐시 없이 처리된다. Sonnet이 200K 가까이 컨텍스트를 채운 상태에서 Opus로 전환하면 비용 점프가 크다.
+
+CLI도 전환할 때 `Switch model? Your next response will be slower and use more tokens`라는 확인창을 띄운다. 실제 숫자는 §14에 있다.
 
 전환 한 번에 일어나는 일을 순서로 보면 아래와 같다. 확인창 뒤에 대화 이력 전체가 새 모델에게 캐시 없이 한 번 더 들어가는 지점을 보면 된다.
 
@@ -378,7 +396,9 @@ API 토큰 단가표만 보면 "Opus가 Sonnet보다 비싸네"로 끝나는데,
 
 ### 모델별 토큰 단가 (Claude 4.x 계열)
 
-단가는 [Anthropic 요금 페이지](https://platform.claude.com/docs/en/about-claude/pricing) 기준이고, 2026-10-16에 Claude Code 2.1.111에서 Opus 4.7 호출 비용을 맞춰서 확인했다. Claude 5 계열은 [Claude 문서](../Claude/Claude.md)에 이름이 있지만 Claude Code에서 별칭이 어디로 가는지는 이 문서에서 확인하지 못했다.
+단가는 [Anthropic 요금 페이지](https://platform.claude.com/docs/en/about-claude/pricing) 기준이고, 2026-10-16에 Claude Code 2.1.111에서 Opus 4.7 호출 비용을 맞춰서 확인했다.
+
+Claude 5 계열은 [Claude 문서](../Claude/Claude.md)에 이름이 있지만 Claude Code에서 별칭이 어디로 가는지는 이 문서에서 확인하지 못했다.
 
 | 모델 | 입력 ($/1M) | 출력 ($/1M) | 캐시 읽기 ($/1M) | 캐시 쓰기 ($/1M) |
 |------|------------|------------|----------------|----------------|
@@ -386,7 +406,13 @@ API 토큰 단가표만 보면 "Opus가 Sonnet보다 비싸네"로 끝나는데,
 | Sonnet 4.6 | 3 | 15 | 0.3 | 3.75 |
 | Haiku 4.5 | 1 | 5 | 0.1 | 1.25 |
 
-이 문서의 이전 판은 Opus 단가를 입력 15, 출력 75로 적고, 입력이 200K를 넘으면 두 배라는 행까지 두었다. 그 값은 Opus 초기 세대의 단가이고 4.7과 4.8에는 맞지 않는다. 확인은 이렇게 했다. 24.5KB짜리 무작위 텍스트를 시스템 프롬프트에 붙여 Opus 4.7을 처음 부르자 `cache_creation_input_tokens`가 40,235였고 `total_cost_usd`가 0.252였다. 40,235 × 6.25 / 1,000,000이 0.2515다. 입력 15달러 단가였다면 캐시 쓰기가 18.75달러라 0.754가 나왔을 것이다. 4.7과 4.8 문서도 200K 초과 추가 과금이 없다고 적는다.
+이 문서의 이전 판은 Opus 단가를 입력 15, 출력 75로 적고, 입력이 200K를 넘으면 두 배라는 행까지 두었다. 그 값은 Opus 초기 세대의 단가이고 4.7과 4.8에는 맞지 않는다.
+
+확인은 이렇게 했다. 24.5KB짜리 무작위 텍스트를 시스템 프롬프트에 붙여 Opus 4.7을 처음 부르자 `cache_creation_input_tokens`가 40,235였고 `total_cost_usd`가 0.252였다.
+
+40,235 × 6.25 / 1,000,000이 0.2515다. 입력 15달러 단가였다면 캐시 쓰기가 18.75달러라 0.754가 나왔을 것이다.
+
+4.7과 4.8 문서도 200K 초과 추가 과금이 없다고 적는다.
 
 그래서 Opus의 입출력 단가는 Sonnet의 약 1.7배다. 아래 계산과 표는 전부 이 단가로 다시 냈다.
 
@@ -404,7 +430,11 @@ API 토큰 단가표만 보면 "Opus가 Sonnet보다 비싸네"로 끝나는데,
 
 ### 작업 유형별 토큰 비용 실측치
 
-NestJS 중간 규모 코드베이스(파일 200여 개)에서 에이전틱 작업 유형별로 쟀던 수치다. 이 표는 2026-10-02 커밋으로 들어왔고 측정 날짜와 당시 CLI 버전은 기록이 남아 있지 않다. 도구 호출 횟수와 토큰 수는 그때 값을 그대로 두었다. 비용 열은 위 단가로 계산한 값이다. Opus 열은 이번에 다시 계산했고, 단가가 그대로인 Sonnet·Haiku 열은 이전 값을 유지했다. 캐시 60% 열은 입력 중 60%가 읽기 단가로 처리된 경우이고, 캐시 쓰기 할증은 넣지 않았다.
+NestJS 중간 규모 코드베이스(파일 200여 개)에서 에이전틱 작업 유형별로 쟀던 수치다. 이 표는 2026-10-02 커밋으로 들어왔고 측정 날짜와 당시 CLI 버전은 기록이 남아 있지 않다.
+
+도구 호출 횟수와 토큰 수는 그때 값을 그대로 두었다. 비용 열은 위 단가로 계산한 값이다.
+
+Opus 열은 이번에 다시 계산했고, 단가가 그대로인 Sonnet·Haiku 열은 이전 값을 유지했다. 캐시 60% 열은 입력 중 60%가 읽기 단가로 처리된 경우이고, 캐시 쓰기 할증은 넣지 않았다.
 
 **탐색형 — "인증 흐름 전체를 파악해줘"** (파일 8~12개 추적, Grep + Read 위주)
 
@@ -473,8 +503,6 @@ Claude Code의 과금 방식은 두 가지다.
 - Pro ($20/월), Max ($100/월, $200/월) 등 구독 플랜
 - 사용량 제한이 있지만 구간 내에서는 추가 비용 없음
 - 무거운 작업을 하다 보면 하루 만에 사용량 제한에 걸리는 경우가 있음
-
-**선택 기준:**
 
 API 직접 과금이 맞는 경우:
 
@@ -553,7 +581,7 @@ sequenceDiagram
 
 도식에서 실패 분기의 원인 판단은 메인 세션(Opus)이 한다. 검증 단계의 Haiku에게 원인 분석까지 맡기지 않는다는 뜻이다. 구현과 검증 에이전트에 `model`을 지정하는 방법과, 지정하지 않으면 무슨 일이 생기는지는 §13에 있다.
 
-**왜 이렇게 나누는가:**
+단계마다 모델을 나눈 이유는 세 가지다.
 
 - **설계에 Opus를 쓰는 이유**: 리팩토링 범위를 잡을 때 "이 파일만 고치면 되나, 아니면 호출하는 쪽도 바꿔야 하나"를 판단하는 능력이 Sonnet보다 확실히 낫다. 넓게 탐색하는 Opus의 특성이 설계 단계에서 빛난다.
 - **구현에 Sonnet 4.6을 쓰는 이유**: 계획이 구체적으로 나와 있으면 직선적으로 처리하는 Sonnet이 더 빠르고 저렴하다. 설계를 Opus가 해줬으니 Sonnet이 주변을 넓게 탐색할 필요가 없다.
@@ -613,7 +641,9 @@ flowchart TD
 
 ## 10. 모델을 지정하는 방법과 우선순위
 
-모델을 정하는 자리는 다섯 곳이다. `--model` 플래그, `ANTHROPIC_MODEL` 환경변수, `--settings`로 넘기는 파일, 프로젝트 안의 `.claude/settings.local.json`과 `.claude/settings.json`, 홈의 `~/.claude/settings.json`. 값으로는 별칭이나 고정 ID를 쓴다. 아래는 전부 `-p --output-format json`으로 돌려서 `modelUsage`에 찍힌 모델로 확인한 결과다. `/model`은 대화형 전용이라 이 절의 실행 확인에는 들어 있지 않다.
+모델을 정하는 자리는 다섯 곳이다. `--model` 플래그, `ANTHROPIC_MODEL` 환경변수, `--settings`로 넘기는 파일, 프로젝트 안의 `.claude/settings.local.json`과 `.claude/settings.json`, 홈의 `~/.claude/settings.json`. 값으로는 별칭이나 고정 ID를 쓴다.
+
+아래는 전부 `-p --output-format json`으로 돌려서 `modelUsage`에 찍힌 모델로 확인한 결과다. `/model`은 대화형 전용이라 이 절의 실행 확인에는 들어 있지 않다.
 
 ### 별칭이 가리키는 모델
 
@@ -631,13 +661,19 @@ flowchart TD
 | `claude-opus-4-8[1m]` | claude-opus-4-8 | 1M |
 | `claude-sonnet-4-6`, `claude-haiku-4-5` | 그대로. Haiku는 날짜 접미사 없이도 통한다 | 200K |
 
-CLI 소스에는 별칭 목록이 `sonnet`, `opus`, `haiku`, `best`, `sonnet[1m]`, `opus[1m]`, `opusplan`으로 박혀 있다. 이 표에서 눈여겨볼 곳은 `opus`다. 4.8이 나온 뒤에도 2.1.111의 `opus`는 4.7을 가리킨다. 별칭은 Anthropic이 아니라 설치된 CLI 버전이 정한다. 4.8을 쓰려고 `opus`를 적어뒀는데 4.7이 돌고 있는 일이 여기서 생긴다.
+CLI 소스에는 별칭 목록이 `sonnet`, `opus`, `haiku`, `best`, `sonnet[1m]`, `opus[1m]`, `opusplan`으로 박혀 있다. 이 표에서 눈여겨볼 곳은 `opus`다.
+
+4.8이 나온 뒤에도 2.1.111의 `opus`는 4.7을 가리킨다. 별칭은 Anthropic이 아니라 설치된 CLI 버전이 정한다.
+
+4.8을 쓰려고 `opus`를 적어뒀는데 4.7이 돌고 있는 일이 여기서 생긴다.
 
 모든 실행의 `modelUsage`에는 비용이 0.0004달러쯤 되는 `claude-haiku-4-5-20251001` 항목이 따로 붙는다. 내부 보조 호출로 보이고, `--model sonnet`처럼 다른 모델을 골라도 나온다. 어떤 모델이 돌았는지 볼 때는 이 항목을 빼고 읽는다. Haiku를 골랐는지는 이 항목의 비용이 0.002 이상으로 커졌는지로 본다.
 
 ### 환경변수
 
-`ANTHROPIC_MODEL=haiku claude -p ...`는 Haiku로 돌았다. `--model sonnet`을 같이 주면 Sonnet이 이겼다. `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL`은 별칭이 가리키는 대상을 바꾼다. 아래는 실제로 돌린 세 가지다.
+`ANTHROPIC_MODEL=haiku claude -p ...`는 Haiku로 돌았다. `--model sonnet`을 같이 주면 Sonnet이 이겼다.
+
+`ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL`은 별칭이 가리키는 대상을 바꾼다. 아래는 실제로 돌린 세 가지다.
 
 | 환경변수 | 실행 | 결과 |
 |---|---|---|
@@ -646,11 +682,17 @@ CLI 소스에는 별칭 목록이 `sonnet`, `opus`, `haiku`, `best`, `sonnet[1m]
 | 위와 같음 | `--model opusplan --permission-mode plan` | claude-opus-4-8 |
 | `ANTHROPIC_DEFAULT_SONNET_MODEL=claude-haiku-4-5` | `--model sonnet` | claude-haiku-4-5 |
 
-그래서 팀이 `opus`라는 별칭을 CLAUDE.md나 스크립트에 흩어 써두었더라도 환경변수 한 줄로 4.8로 올릴 수 있다. 서브 에이전트만 따로 바꾸는 `CLAUDE_CODE_SUBAGENT_MODEL`은 §13에 있다. CLI 소스에는 `ANTHROPIC_SMALL_FAST_MODEL`과 `ANTHROPIC_DEFAULT_*_MODEL_NAME`, `_DESCRIPTION`, `_SUPPORTED_CAPABILITIES`도 보이는데, 이 문서에서는 돌려보지 않았다.
+그래서 팀이 `opus`라는 별칭을 CLAUDE.md나 스크립트에 흩어 써두었더라도 환경변수 한 줄로 4.8로 올릴 수 있다. 서브 에이전트만 따로 바꾸는 `CLAUDE_CODE_SUBAGENT_MODEL`은 §13에 있다.
+
+CLI 소스에는 `ANTHROPIC_SMALL_FAST_MODEL`과 `ANTHROPIC_DEFAULT_*_MODEL_NAME`, `_DESCRIPTION`, `_SUPPORTED_CAPABILITIES`도 보이는데, 이 문서에서는 돌려보지 않았다.
 
 ### settings.json의 model 키
 
-설정 파일에는 `{"model": "haiku"}`처럼 최상위 키로 쓴다. 프로젝트 `.claude/settings.json`에 이 값만 두고 돌리면 Haiku가 호출됐다. `.claude/settings.local.json`에 `{"model": "opus"}`를 더하면 Opus로 바뀌었다. 같은 `model` 키는 단일 값이라 local > project > user 순으로 이긴다는 규칙이 [설정과 권한 문서](Claude_Code_Settings_Permissions.md)에 이미 있고, 위 결과는 그 규칙과 같다. user 계층(`~/.claude/settings.json`)은 이 문서에서 돌려보지 않았고 그 문서의 확인 결과를 따른다.
+설정 파일에는 `{"model": "haiku"}`처럼 최상위 키로 쓴다. 프로젝트 `.claude/settings.json`에 이 값만 두고 돌리면 Haiku가 호출됐다.
+
+`.claude/settings.local.json`에 `{"model": "opus"}`를 더하면 Opus로 바뀌었다. 같은 `model` 키는 단일 값이라 local > project > user 순으로 이긴다는 규칙이 [설정과 권한 문서](Claude_Code_Settings_Permissions.md)에 이미 있고, 위 결과는 그 규칙과 같다.
+
+user 계층(`~/.claude/settings.json`)은 이 문서에서 돌려보지 않았고 그 문서의 확인 결과를 따른다.
 
 ### 우선순위
 
@@ -759,13 +801,21 @@ stateDiagram-v2
 - `/model` 선택창에서 모델을 고른 채 좌우 키로 effort를 조절한다. 모델이 effort를 지원하지 않으면 `Effort not supported`라고 표시된다.
 - Extended Thinking 토글은 Alt+T다. 켜는 기준과 프롬프트 요령은 [실전 팁 문서](Claude_Code_Tips.md)의 Extended Thinking 절에 있다.
 
-`--model sonnet --effort low`, `--model sonnet --effort max`, `--model opus --effort xhigh`는 모두 오류 없이 실행됐다. `--model haiku --effort high`도 오류 없이 돌았지만 Haiku에 effort가 실제로 적용됐는지는 이 문서에서 알 수 없다. 효과가 어느 정도인지도 재지 않았다. 한 번 호출한 비용은 첫 호출의 캐시 생성이 섞여 있어서 비교 근거가 못 된다.
+`--model sonnet --effort low`, `--model sonnet --effort max`, `--model opus --effort xhigh`는 모두 오류 없이 실행됐다. `--model haiku --effort high`도 오류 없이 돌았지만 Haiku에 effort가 실제로 적용됐는지는 이 문서에서 알 수 없다.
+
+효과가 어느 정도인지도 재지 않았다. 한 번 호출한 비용은 첫 호출의 캐시 생성이 섞여 있어서 비교 근거가 못 된다.
 
 ### Ultra 리뷰의 effort와 같은 것인가
 
-[Ultra Review 문서](Claude_Code_Ultra.md)의 `/code-review`는 effort 인자로 `low`, `medium`, `high`, `max`, `ultra`를 받는다. 이름이 겹치지만 목록이 다르다. 세션 `--effort`에는 `ultra`가 없고 `xhigh`가 있다. `ultra`는 로컬 세션 모델과 상관없이 서버에서 멀티 에이전트 워크플로를 돌리는 모드라서, 이 절의 모델 선택과는 무관하게 동작한다. 나머지 네 단계가 세션의 `--effort` 설정을 그대로 따르는지, 리뷰 전용 단계인지는 이 문서에서 확인하지 못했다.
+[Ultra Review 문서](Claude_Code_Ultra.md)의 `/code-review`는 effort 인자로 `low`, `medium`, `high`, `max`, `ultra`를 받는다. 이름이 겹치지만 목록이 다르다.
 
-Extended Thinking과도 겹친다. 둘 다 "답하기 전에 더 오래 생각하는" 쪽이고, 어디까지가 effort 몫이고 어디까지가 thinking 몫인지는 모델 세대마다 다르다. Opus 4.8 문서는 지연을 줄이려면 `output_config.effort`를 먼저 낮추라고 적고, 4.8이 같은 thinking 예산을 더 압축해서 쓴다고 적는다. thinking 토큰은 출력 단가로 과금되므로 Opus에서는 100만 토큰당 25달러다.
+세션 `--effort`에는 `ultra`가 없고 `xhigh`가 있다. `ultra`는 로컬 세션 모델과 상관없이 서버에서 멀티 에이전트 워크플로를 돌리는 모드라서, 이 절의 모델 선택과는 무관하게 동작한다.
+
+나머지 네 단계가 세션의 `--effort` 설정을 그대로 따르는지, 리뷰 전용 단계인지는 이 문서에서 확인하지 못했다.
+
+Extended Thinking과도 겹친다. 둘 다 "답하기 전에 더 오래 생각하는" 쪽이고, 어디까지가 effort 몫이고 어디까지가 thinking 몫인지는 모델 세대마다 다르다.
+
+Opus 4.8 문서는 지연을 줄이려면 `output_config.effort`를 먼저 낮추라고 적고, 4.8이 같은 thinking 예산을 더 압축해서 쓴다고 적는다. thinking 토큰은 출력 단가로 과금되므로 Opus에서는 100만 토큰당 25달러다.
 
 ### 모델을 올릴지 effort를 올릴지
 
@@ -785,7 +835,9 @@ Extended Thinking과도 겹친다. 둘 다 "답하기 전에 더 오래 생각�
 
 ## 13. 서브 에이전트의 모델 상속과 지정
 
-서브 에이전트의 모델을 정하는 자리는 넷이다. [Agent 문서](Claude_Code_Agent.md)가 설명하는 Agent 도구의 `model` 파라미터와 에이전트 정의 파일의 `model` frontmatter, 그리고 둘이 모두 비었을 때의 상속, 마지막으로 환경변수 `CLAUDE_CODE_SUBAGENT_MODEL`이다. Agent 문서는 `model`에 `sonnet`, `opus`, `haiku`를 적는다고 되어 있는데, CLI 소스를 보면 frontmatter에 `inherit`도 받는다. 생략한 경우의 기본값이 `inherit`다.
+서브 에이전트의 모델을 정하는 자리는 넷이다. [Agent 문서](Claude_Code_Agent.md)가 설명하는 Agent 도구의 `model` 파라미터와 에이전트 정의 파일의 `model` frontmatter, 그리고 둘이 모두 비었을 때의 상속, 마지막으로 환경변수 `CLAUDE_CODE_SUBAGENT_MODEL`이다.
+
+Agent 문서는 `model`에 `sonnet`, `opus`, `haiku`를 적는다고 되어 있는데, CLI 소스를 보면 frontmatter에 `inherit`도 받는다. 생략한 경우의 기본값이 `inherit`다.
 
 우선순위는 소스의 모델 결정 함수를 읽어서 정리했고, 아래 네 가지를 `--agents`로 에이전트를 직접 정의해서 돌려 확인했다. 정의한 에이전트는 둘이다. `opus-agent`는 `model: opus`, `plain-agent`는 `model` 생략이다.
 
@@ -824,7 +876,11 @@ model: haiku
 테스트를 실행하고 통과 여부와 실패 로그만 보고한다. 코드는 수정하지 않는다.
 ```
 
-생략하면 메인 모델을 따른다는 점이 실무에서 걸린다. 메인을 Opus로 띄운 세션에서 `model`을 안 적은 에이전트를 열 개 띄우면 열 개가 전부 Opus 단가로 돈다. 탐색용 에이전트에 Haiku나 Sonnet을 박아두지 않으면 비용이 메인의 몇 배로 늘어나는 경우가 있다. 반대로 `CLAUDE_CODE_SUBAGENT_MODEL`을 셸에 걸어둔 채 잊으면 에이전트 파일에 `model: opus`를 적어도 무시된다. 설계 에이전트가 갑자기 얕게 답한다면 이 변수부터 의심한다.
+생략하면 메인 모델을 따른다는 점이 실무에서 걸린다. 메인을 Opus로 띄운 세션에서 `model`을 안 적은 에이전트를 열 개 띄우면 열 개가 전부 Opus 단가로 돈다.
+
+탐색용 에이전트에 Haiku나 Sonnet을 박아두지 않으면 비용이 메인의 몇 배로 늘어나는 경우가 있다. 반대로 `CLAUDE_CODE_SUBAGENT_MODEL`을 셸에 걸어둔 채 잊으면 에이전트 파일에 `model: opus`를 적어도 무시된다.
+
+설계 에이전트가 갑자기 얕게 답한다면 이 변수부터 의심한다.
 
 ---
 
@@ -856,17 +912,35 @@ sequenceDiagram
     Note over O,S: 캐시는 모델별로 따로 쌓인다
 ```
 
-3번에서 Sonnet이 읽은 11,564 토큰은 이전에 돌린 Sonnet 실행이 남긴 기본 시스템 프롬프트 캐시다. 내가 붙인 18,836 토큰은 Sonnet 쪽에 캐시가 없어서 새로 썼다. 4번에서 Opus로 돌아오니 1번 캐시가 살아 있어서 읽기 단가로 처리됐다. 세션 중간에 모델을 바꾸는 상황도 같다. 지금까지 쌓인 대화 이력 전체가 새 모델에게는 처음 보는 입력이라 캐시 쓰기 단가로 한 번 계산된다.
+3번에서 Sonnet이 읽은 11,564 토큰은 이전에 돌린 Sonnet 실행이 남긴 기본 시스템 프롬프트 캐시다. 내가 붙인 18,836 토큰은 Sonnet 쪽에 캐시가 없어서 새로 썼다.
 
-Opus에서 시작한 세션을 Haiku로 바꾸는 경우를 150K 이력으로 계산하면 150K × $1.25 / 1M이 약 $0.19다. Sonnet이면 $0.56, Opus 4.8이면 $0.94다. 쓰기 단가가 새 모델 기준이라 Haiku로 내려가는 쪽이 가장 싸다. 문제는 금액보다 흐름이다. 전환한 뒤 첫 응답이 느려지고(CLI의 확인창 문구가 그렇게 경고한다), 전환을 몇 번 반복하는 세션에서는 이 비용이 모델 수만큼 쌓인다. 작업 단위가 끝나는 지점에서 한 번만 바꾸는 편이 낫고, 왕복해야 한다면 TTL 안에서 돌아올 때 이전 쪽 캐시가 아직 살아 있는지에 기댄다.
+4번에서 Opus로 돌아오니 1번 캐시가 살아 있어서 읽기 단가로 처리됐다. 세션 중간에 모델을 바꾸는 상황도 같다.
+
+지금까지 쌓인 대화 이력 전체가 새 모델에게는 처음 보는 입력이라 캐시 쓰기 단가로 한 번 계산된다.
+
+Opus에서 시작한 세션을 Haiku로 바꾸는 경우를 150K 이력으로 계산하면 150K × $1.25 / 1M이 약 $0.19다. Sonnet이면 $0.56, Opus 4.8이면 $0.94다.
+
+쓰기 단가가 새 모델 기준이라 Haiku로 내려가는 쪽이 가장 싸다. 문제는 금액보다 흐름이다.
+
+전환한 뒤 첫 응답이 느려지고(CLI의 확인창 문구가 그렇게 경고한다), 전환을 몇 번 반복하는 세션에서는 이 비용이 모델 수만큼 쌓인다. 작업 단위가 끝나는 지점에서 한 번만 바꾸는 편이 낫고, 왕복해야 한다면 TTL 안에서 돌아올 때 이전 쪽 캐시가 아직 살아 있는지에 기댄다.
 
 ### 긴 세션 중간에 모델을 바꿨더니 못 들어간다
 
-`opus[1m]`은 창이 1M이고 `sonnet`, `haiku`, 접미사 없는 `opus`는 200K다(§3, §10). 1M 세션에서 컨텍스트가 200K를 넘은 상태로 200K 창 모델로 내려가면 이력이 들어가지 않는다. CLI 소스에 `Prompt is too long` 에러 문구가 있다. 이 문서에서 300K짜리 세션을 만들어 실제로 터뜨리지는 않았고, 창 크기 값만 위 표대로 측정했다. 대처는 단순하다. 내려가기 전에 `/compact`로 줄이거나, 새 세션을 열고 필요한 결과만 파일로 옮긴다.
+`opus[1m]`은 창이 1M이고 `sonnet`, `haiku`, 접미사 없는 `opus`는 200K다(§3, §10). 1M 세션에서 컨텍스트가 200K를 넘은 상태로 200K 창 모델로 내려가면 이력이 들어가지 않는다. CLI 소스에 `Prompt is too long` 에러 문구가 있다.
+
+이 문서에서 300K짜리 세션을 만들어 실제로 터뜨리지는 않았고, 창 크기 값만 위 표대로 측정했다. 대처는 단순하다.
+
+내려가기 전에 `/compact`로 줄이거나, 새 세션을 열고 필요한 결과만 파일로 옮긴다.
 
 ### 팀 project 설정에 model을 고정했더니 개인 설정이 덮인다
 
-project 파일의 `model`은 user 파일의 `model`보다 우선한다(§10). 팀 저장소에 `.claude/settings.json`으로 `{"model": "haiku"}`를 커밋하면 각자 user 설정에 골라둔 모델이 전부 무시된다. 돌려서 확인한 범위는 project 한 곳에 값이 있을 때 그 값이 쓰인다는 것까지이고, user 위를 덮는 동작은 [설정과 권한 문서](Claude_Code_Settings_Permissions.md)의 확인 결과를 따른다. 정말 고정해야 하는 프로젝트가 아니면 `model`을 두지 않는다. 고정해야 한다면 CI 워크플로의 `claude --model ...` 쪽에 둔다. 개인이 덮어쓸 때는 `.claude/settings.local.json`이나 `ANTHROPIC_MODEL`, `--model`이 먹는다.
+project 파일의 `model`은 user 파일의 `model`보다 우선한다(§10). 팀 저장소에 `.claude/settings.json`으로 `{"model": "haiku"}`를 커밋하면 각자 user 설정에 골라둔 모델이 전부 무시된다.
+
+돌려서 확인한 범위는 project 한 곳에 값이 있을 때 그 값이 쓰인다는 것까지이고, user 위를 덮는 동작은 [설정과 권한 문서](Claude_Code_Settings_Permissions.md)의 확인 결과를 따른다.
+
+정말 고정해야 하는 프로젝트가 아니면 `model`을 두지 않는다. 고정해야 한다면 CI 워크플로의 `claude --model ...` 쪽에 둔다.
+
+개인이 덮어쓸 때는 `.claude/settings.local.json`이나 `ANTHROPIC_MODEL`, `--model`이 먹는다.
 
 ### settings를 고쳐도 모델이 안 바뀐다
 
@@ -874,13 +948,21 @@ project 파일의 `model`은 user 파일의 `model`보다 우선한다(§10). �
 
 ### Fast 모드가 지원되지 않는 모델에서 조용히 무시되는가
 
-헤드리스에서는 조용히 꺼진다. 설정 파일에 `{"fastMode": true}`를 넣고 `--model opus`(4.7), `--model sonnet`, `--model claude-opus-4-8`로 각각 돌렸는데 세 번 다 오류 없이 끝났고 응답 JSON의 `fast_mode_state`가 `off`였다. `claude-opus-4-6`으로도 `off`가 나왔다. 이 계정에서는 Fast를 켠 상태를 한 번도 보지 못했다. 구독의 추가 사용량 설정 때문이거나 조직 설정 때문으로 추정하지만 원인은 확인하지 못했다. 그래서 4.6에서 `on`이 나오는 모습은 이 문서에 없다.
+헤드리스에서는 조용히 꺼진다. 설정 파일에 `{"fastMode": true}`를 넣고 `--model opus`(4.7), `--model sonnet`, `--model claude-opus-4-8`로 각각 돌렸는데 세 번 다 오류 없이 끝났고 응답 JSON의 `fast_mode_state`가 `off`였다.
 
-대화형에서는 사정이 다르다. `/model` 선택창에 `Fast mode is ON and available with Opus 4.6 only (/fast). Switching to other models turn off fast mode.`라는 안내가 뜨는 것으로 소스에 나온다. 켜졌다고 믿고 쓰는 쪽이 문제다. 스크립트에서 Fast가 켜졌는지는 응답 JSON의 `fast_mode_state`로, 대화형에서는 `/fast`의 상태 표시로 확인한다.
+`claude-opus-4-6`으로도 `off`가 나왔다. 이 계정에서는 Fast를 켠 상태를 한 번도 보지 못했다.
+
+구독의 추가 사용량 설정 때문이거나 조직 설정 때문으로 추정하지만 원인은 확인하지 못했다. 그래서 4.6에서 `on`이 나오는 모습은 이 문서에 없다.
+
+대화형에서는 사정이 다르다. `/model` 선택창에 `Fast mode is ON and available with Opus 4.6 only (/fast). Switching to other models turn off fast mode.`라는 안내가 뜨는 것으로 소스에 나온다.
+
+켜졌다고 믿고 쓰는 쪽이 문제다. 스크립트에서 Fast가 켜졌는지는 응답 JSON의 `fast_mode_state`로, 대화형에서는 `/fast`의 상태 표시로 확인한다.
 
 ### 별칭이 예상과 다른 버전을 가리킨다
 
-`opus`가 4.8이 아니라 4.7로 돌고 있는데 4.8의 동작을 기대하고 프롬프트를 고치는 경우다. 4.8에서 일부러 뺀 보완 지시가 4.7에서 빠져 있으면 4.7이 탐색을 일찍 끊는 문제가 되살아난다(§1). `claude --model opus -p "ok" --output-format json`을 돌려서 `modelUsage`의 키를 보면 어떤 버전인지 바로 나온다. 4.8로 고정하려면 `--model claude-opus-4-8`을 쓰거나 `ANTHROPIC_DEFAULT_OPUS_MODEL`로 별칭 대상을 바꾼다.
+`opus`가 4.8이 아니라 4.7로 돌고 있는데 4.8의 동작을 기대하고 프롬프트를 고치는 경우다. 4.8에서 일부러 뺀 보완 지시가 4.7에서 빠져 있으면 4.7이 탐색을 일찍 끊는 문제가 되살아난다(§1). `claude --model opus -p "ok" --output-format json`을 돌려서 `modelUsage`의 키를 보면 어떤 버전인지 바로 나온다.
+
+4.8로 고정하려면 `--model claude-opus-4-8`을 쓰거나 `ANTHROPIC_DEFAULT_OPUS_MODEL`로 별칭 대상을 바꾼다.
 
 ### sonnet[1m]이 거절된다
 
