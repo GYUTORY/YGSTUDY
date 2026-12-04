@@ -1,14 +1,18 @@
 ---
 title: 행동 패턴 심화
 tags: [architecture, design-patterns, os]
-updated: 2026-06-03
+updated: 2026-12-04
 ---
 
 # 행동 패턴 심화
 
-기본 문서인 [Behavioral_Pattern.md](Behavioral_Pattern.md)가 Strategy, Template Method, Command, State, Chain of Responsibility의 입문 수준 사용법을 다룬다면, 이 문서는 GoF 행위 패턴 11개 중 기본 문서에서 빠진 Visitor·Mediator·Memento·Iterator·Interpreter의 내부 동작, 패턴들이 JVM에서 어떻게 실행되는지의 저수준 동작, 그리고 실무에서 패턴을 잘못 고르거나 람다·리플렉션으로 해체되는 경우를 다룬다.
+기본 문서인 [Behavioral_Pattern.md](Behavioral_Pattern.md)는 Strategy, Template Method, Command, State, Chain of Responsibility의 입문 수준 사용법을 다룬다.
 
-5년 정도 백엔드 코드를 보면, 책에서 말하는 "패턴"이 실제로는 JDK나 Spring, Jackson, Netty 안에 이미 구현되어 있는 경우가 많다. 직접 Visitor 클래스를 만드는 일보다는 Jackson의 `TreeNode.traverse()`를 디버깅하거나, Netty ChannelPipeline이 왜 N+1번의 메서드 호출로 동작하는지 이해하는 일이 훨씬 자주 발생한다. 이 문서의 목표는 그 관점에서 행위 패턴을 다시 보는 것이다.
+이 문서는 GoF 행위 패턴 11개 중 기본 문서에서 빠진 Visitor·Mediator·Memento·Iterator·Interpreter의 내부 동작을 다룬다. 패턴들이 JVM에서 어떻게 실행되는지의 저수준 동작, 그리고 실무에서 패턴을 잘못 고르거나 람다·리플렉션으로 해체되는 경우도 다룬다.
+
+5년 정도 백엔드 코드를 보면, 책에서 말하는 "패턴"이 실제로는 JDK나 Spring, Jackson, Netty 안에 이미 구현되어 있는 경우가 많다.
+
+직접 Visitor 클래스를 만드는 일보다는 Jackson의 `TreeNode.traverse()`를 디버깅하거나, Netty ChannelPipeline이 왜 N+1번의 메서드 호출로 동작하는지 이해하는 일이 훨씬 자주 발생한다. 이 문서는 그 관점에서 행위 패턴을 다시 본다.
 
 ## 1. 기본 문서에서 빠진 5가지 패턴
 
@@ -74,9 +78,13 @@ class Square extends Shape {
 
 #### 실무 사례: Jackson의 JsonNode.traverse()
 
-Jackson의 `JsonNode`는 Visitor 대신 `JsonParser`를 사용한 **스트리밍 순회**를 하지만, `com.fasterxml.jackson.databind.jsonFormatVisitors` 패키지에는 진짜 Visitor 구현이 있다. `JsonFormatVisitorWrapper`가 Visitor 역할을 하고, 각 `JsonSerializer`가 `acceptJsonFormatVisitor(JsonFormatVisitorWrapper v, JavaType t)`를 구현한다. 이걸로 스키마 생성기(JSON Schema, Avro Schema)가 동작한다.
+Jackson의 `JsonNode`는 Visitor 대신 `JsonParser`를 사용한 **스트리밍 순회**를 하지만, `com.fasterxml.jackson.databind.jsonFormatVisitors` 패키지에는 진짜 Visitor 구현이 있다.
 
-ANTLR이 생성하는 파서는 더 교과서적이다. `.g4` 파일로부터 파서 트리의 각 노드(`ExprContext`, `StmtContext` 등)가 자동 생성되고, `Visitor`와 `Listener` 두 가지 순회 방식을 제공한다. `Visitor`는 **반환값이 있고 순회 흐름을 직접 제어**하는 반면, `Listener`는 **반환값 없이 enter/exit 이벤트만 받는다**. 큰 AST를 변환할 때는 Visitor, 단순 집계나 로깅은 Listener를 쓴다.
+`JsonFormatVisitorWrapper`가 Visitor 역할을 하고, 각 `JsonSerializer`가 `acceptJsonFormatVisitor(JsonFormatVisitorWrapper v, JavaType t)`를 구현한다. 이걸로 스키마 생성기(JSON Schema, Avro Schema)가 동작한다.
+
+ANTLR이 생성하는 파서는 더 교과서적이다. `.g4` 파일로부터 파서 트리의 각 노드(`ExprContext`, `StmtContext` 등)가 자동 생성되고, `Visitor`와 `Listener` 두 가지 순회 방식을 제공한다.
+
+`Visitor`는 **반환값이 있고 순회 흐름을 직접 제어**하는 반면, `Listener`는 **반환값 없이 enter/exit 이벤트만 받는다**. 큰 AST를 변환할 때는 Visitor, 단순 집계나 로깅은 Listener를 쓴다.
 
 #### Java 타입 시스템의 한계
 
@@ -151,7 +159,7 @@ public abstract class User {
 }
 ```
 
-주의할 점은 **Mediator가 God Object가 되기 쉽다**는 것이다. 모든 객체의 상호작용이 Mediator를 지나가면, Mediator 안에 분기와 조건이 계속 늘어난다. 실무에서 Mediator를 유지할 때는 **도메인별로 Mediator를 쪼개거나, 이벤트 기반으로 전환**하는 게 좋다.
+**Mediator는 God Object가 되기 쉽다.** 모든 객체의 상호작용이 Mediator를 지나가면, Mediator 안에 분기와 조건이 계속 늘어난다. 실무에서 Mediator를 유지할 때는 **도메인별로 Mediator를 쪼개거나, 이벤트 기반으로 전환**하는 게 좋다.
 
 ### 1.3 Memento — 상태 캡처와 외부 참조의 캡슐화
 
@@ -193,7 +201,7 @@ Java에서 Memento를 "정말로" 캡슐화하려면 중첩 클래스의 생성�
 
 실제 적용 사례로 **Hibernate의 Session snapshot**이 있다. 엔티티를 영속화할 때 원본 상태를 `EntityEntry`에 저장해두고, `flush` 시점에 변경 감지(dirty checking)에 사용한다. `EntityEntry`는 외부에서 접근할 수 없는 Memento다.
 
-주의할 점은 **상태가 크거나 자주 캡처되면 메모리 문제**가 생긴다는 것이다. 에디터에서 키 입력마다 전체 문서를 스냅샷으로 저장하면 100KB 문서에서 수백 MB 메모리를 쓴다. 실무에서는 diff 기반 저장(Operational Transformation, CRDT), 또는 일정 간격/행동 단위 스냅샷을 쓴다.
+**상태가 크거나 자주 캡처되면 메모리 문제**가 생긴다. 에디터에서 키 입력마다 전체 문서를 스냅샷으로 저장하면 100KB 문서에서 수백 MB 메모리를 쓴다. 실무에서는 diff 기반 저장(Operational Transformation, CRDT), 또는 일정 간격/행동 단위 스냅샷을 쓴다.
 
 ### 1.4 Iterator — JDK의 fail-fast와 spliterator
 
@@ -209,11 +217,13 @@ final void checkForComodification() {
 }
 ```
 
-`modCount`는 리스트가 **구조적으로 변경될 때마다** 증가한다. 이터레이터 생성 시점의 값을 `expectedModCount`로 저장하고, `next()`나 `remove()` 호출 때마다 비교한다. 이게 **fail-fast** 동작이다. 주의할 점은 이게 **best-effort**라는 것이다. 멀티스레드 환경에서는 검출을 보장하지 않고, `CopyOnWriteArrayList`는 아예 fail-safe(스냅샷 이터레이터)를 사용한다.
+`modCount`는 리스트가 **구조적으로 변경될 때마다** 증가한다. 이터레이터 생성 시점의 값을 `expectedModCount`로 저장하고, `next()`나 `remove()` 호출 때마다 비교한다.
+
+이게 **fail-fast** 동작이고, **best-effort**라서 멀티스레드 환경에서는 검출을 보장하지 않는다. `CopyOnWriteArrayList`는 아예 fail-safe(스냅샷 이터레이터)를 사용한다.
 
 Java 8부터는 `Spliterator`가 Iterator의 병렬화 버전으로 추가됐다. 핵심 차이는 `trySplit()`으로 **절반으로 나눠서 다른 스레드에 넘길 수 있다**는 점이다. `Stream.parallel()`의 내부 구현이 `Spliterator`의 분할 특성을 이용한다.
 
-실무에서 Iterator를 직접 구현할 때는 `hasNext()`가 **side effect가 없어야** 한다는 점을 지키는 게 어렵다. DB 커서를 감싸는 Iterator를 만들 때 `hasNext()` 안에서 다음 레코드를 pre-fetch하면, `hasNext()`를 두 번 호출했을 때 레코드를 건너뛰거나 중복 읽는 버그가 생긴다. 해결책은 **1개짜리 버퍼**를 유지하는 것이다.
+실무에서 Iterator를 직접 구현할 때는 `hasNext()`가 **side effect가 없어야** 한다는 점을 지키는 게 어렵다. DB 커서를 감싸는 Iterator를 만들 때 `hasNext()` 안에서 다음 레코드를 pre-fetch하면, `hasNext()`를 두 번 호출했을 때 레코드를 건너뛰거나 중복 읽는 버그가 생긴다. **1개짜리 버퍼**를 유지하면 해결된다.
 
 ```java
 class PrefetchingIterator<T> implements Iterator<T> {
@@ -247,7 +257,7 @@ class PrefetchingIterator<T> implements Iterator<T> {
 
 ### 1.5 Interpreter — ANTLR와 Spring SpEL 내부
 
-Interpreter는 언어를 정의하고 문장을 해석하는 패턴이다. 실무에서 이걸 손으로 구현하는 일은 거의 없다. 대신 **Spring SpEL**, **ANTLR**, **JavaCC** 같은 도구가 이걸 대신 한다. 그래서 이 패턴을 이해하는 목적은 "만드는 법"보다 "내가 쓰는 도구가 뭘 하는지" 파악하는 것이다.
+Interpreter는 언어를 정의하고 문장을 해석하는 패턴이다. 실무에서 이걸 손으로 구현하는 일은 거의 없다. 대신 **Spring SpEL**, **ANTLR**, **JavaCC** 같은 도구가 이걸 대신 한다. 그래서 이 패턴을 이해하는 목적은 "만드는 법"보다 "내가 쓰는 도구가 뭘 하는지" 파악하는 데 있다.
 
 Spring SpEL(`#{...}`)은 내부적으로 AST를 만들고, 각 노드가 `getValue(ExpressionState)` 메서드로 자기를 평가한다. 예를 들어 `#{user.age > 18}`은 다음과 같이 평가된다:
 
@@ -260,7 +270,11 @@ GreaterThan
 
 각 노드가 재귀적으로 `getValue`를 호출하면서 값을 조립한다. 이게 가장 순수한 형태의 Interpreter 패턴이다.
 
-다만 Interpreter는 **성능이 느리다**. AST 재귀는 메서드 호출이 많고, JIT가 인라이닝하기 어렵다. SpEL은 처음에는 해석(interpreted) 모드로 동작하다가, 같은 표현식이 N번 이상 평가되면 내부적으로 **컴파일 모드**로 전환된다(`SpelCompilerMode.MIXED`). 이러면 바이트코드를 생성해서 직접 실행한다. ANTLR도 비슷하게 파서 생성 시 **테이블 기반 해석**이 아닌 **예측 가능한 코드 경로**로 생성한다.
+다만 Interpreter는 **성능이 느리다**. AST 재귀는 메서드 호출이 많고, JIT가 인라이닝하기 어렵다.
+
+SpEL은 처음에는 해석(interpreted) 모드로 동작하다가, 같은 표현식이 N번 이상 평가되면 내부적으로 **컴파일 모드**로 전환된다(`SpelCompilerMode.MIXED`). 이러면 바이트코드를 생성해서 직접 실행한다.
+
+ANTLR도 비슷하게 파서 생성 시 **테이블 기반 해석**이 아닌 **예측 가능한 코드 경로**로 생성한다.
 
 Interpreter 패턴 자체를 손으로 쓰는 상황은 거의 없지만, 이 도구들이 왜 특정 구문에서 느린지, 왜 파싱 후 캐시가 중요한지를 이해하려면 내부 구조를 알아야 한다.
 
@@ -281,7 +295,7 @@ Spring의 `@EventListener`는 기본적으로 Push다. 이벤트 객체에 필�
 
 Observer 호출을 **Subject의 스레드에서 그대로** 할지, **별도 스레드/큐로 넘겨서** 할지에 따라 동작이 크게 달라진다.
 
-동기 디스패치의 함정은 **Observer 중 하나가 느리면 Subject 전체가 막힌다**는 것이다. 더 심각한 건, Observer 안에서 Subject의 상태를 다시 변경하면 **재진입(reentrancy)**이 발생한다. 순회 중 리스트를 수정하면 `ConcurrentModificationException`이 터지거나, 심한 경우 무한 루프에 빠진다.
+동기 디스패치에서는 **Observer 중 하나가 느리면 Subject 전체가 막힌다**. 더 심각한 건, Observer 안에서 Subject의 상태를 다시 변경하면 **재진입(reentrancy)**이 발생한다. 순회 중 리스트를 수정하면 `ConcurrentModificationException`이 터지거나, 심한 경우 무한 루프에 빠진다.
 
 비동기 디스패치는 이 문제를 해결하지만, **순서 보장**이 사라진다. 이벤트 A, B를 순서대로 발행해도 별도 스레드에서 실행되면 B가 먼저 처리될 수 있다. 또한 **실패 처리**가 어렵다. Observer가 예외를 던졌을 때 어떻게 복구할지가 Subject에서 분리된다.
 
@@ -302,7 +316,7 @@ public class BadHandler extends ChannelInboundHandlerAdapter {
 }
 ```
 
-이벤트 루프 하나가 수천 개의 커넥션을 담당하므로, 한 Observer가 10ms 블로킹하면 그동안 모든 커넥션이 멈춘다. 해결책은 별도 `EventExecutorGroup`을 써서 blocking 작업을 옮기거나, 아예 non-blocking 드라이버(R2DBC 등)를 쓰는 것이다.
+이벤트 루프 하나가 수천 개의 커넥션을 담당하므로, 한 Observer가 10ms 블로킹하면 그동안 모든 커넥션이 멈춘다. 해결책은 별도 `EventExecutorGroup`을 써서 blocking 작업을 옮기거나, 아예 non-blocking 드라이버(R2DBC 등)를 쓴다.
 
 ### 2.4 Spring ApplicationEvent vs Reactor Sinks
 
@@ -317,7 +331,9 @@ public class BadHandler extends ChannelInboundHandlerAdapter {
 | **에러 처리** | `ErrorHandler` 또는 Observer 내부 try-catch | `onErrorXxx()` 오퍼레이터 |
 | **용도** | Application 내부 이벤트, 트랜잭션 연계 | 스트리밍, 비동기 파이프라인 |
 
-`ApplicationEvent`는 트랜잭션 연계(`@TransactionalEventListener`)가 강점이고, Reactor는 **backpressure**가 필요한 스트리밍에서 유리하다. 이벤트가 초당 수천 건 이상 쏟아지는 경우 `ApplicationEvent`의 `ApplicationEventMulticaster`가 병목이 된다. 이땐 Reactor Sinks나 전용 메시지 브로커(Kafka, RabbitMQ)를 써야 한다.
+`ApplicationEvent`는 트랜잭션 연계(`@TransactionalEventListener`)가 강점이고, Reactor는 **backpressure**가 필요한 스트리밍에서 유리하다.
+
+이벤트가 초당 수천 건 이상 쏟아지는 경우 `ApplicationEvent`의 `ApplicationEventMulticaster`가 병목이 된다. 이땐 Reactor Sinks나 전용 메시지 브로커(Kafka, RabbitMQ)를 써야 한다.
 
 Observer가 Spring Bean이고 영속성 레이어와 엮이면, `@TransactionalEventListener(phase = AFTER_COMMIT)`를 쓰는 일이 많다. 이벤트가 **트랜잭션 커밋 후에만** 발행된다. 이걸 안 쓰면 "롤백됐는데 외부 시스템엔 이미 알림이 갔다"는 사고가 난다.
 
@@ -398,14 +414,18 @@ Netty의 `ChannelPipeline`은 **양방향 링크드 리스트**다. 각 `Channel
 - Inbound: 소켓에서 데이터가 들어오면 HEAD → TAIL 방향으로 전파 (`ChannelInboundHandler`)
 - Outbound: 애플리케이션이 `writeAndFlush()` 하면 TAIL → HEAD 방향으로 전파 (`ChannelOutboundHandler`)
 
-```
-HEAD ◀──── Decoder ◀──── BusinessHandler ◀──── Encoder ◀──── TAIL
-           (inbound)      (inbound)              (outbound)
-                                ▲                      │
-                         ctx.fireChannelRead()  ctx.write()
+아래 도식은 파이프라인에 놓인 핸들러 순서와 두 방향의 이벤트 흐름을 보여준다. 실선이 inbound, 점선이 outbound다.
+
+```mermaid
+flowchart LR
+    HEAD["HEAD"] --> Decoder["Decoder (inbound)"]
+    Decoder --> Business["BusinessHandler (inbound)"]
+    Business -->|"ctx.fireChannelRead()"| TAIL["TAIL"]
+    TAIL -.->|"writeAndFlush()"| Encoder["Encoder (outbound)"]
+    Encoder -.->|"ctx.write()"| HEAD
 ```
 
-핵심은 `ctx.fireChannelRead(msg)`가 **다음 inbound 핸들러로 이벤트를 전파**하는 호출이라는 것이다. 이걸 호출하지 않으면 이벤트가 거기서 멈춘다. `ctx.write(msg)`는 반대로 이전 outbound 핸들러로 전파한다.
+`ctx.fireChannelRead(msg)`는 **다음 inbound 핸들러로 이벤트를 전파**하는 호출이다. 이걸 호출하지 않으면 이벤트가 거기서 멈춘다. `ctx.write(msg)`는 반대로 이전 outbound 핸들러로 전파한다.
 
 성능 관점에서 Netty는 핸들러마다 `ChannelHandlerContext`를 미리 만들어서 포인터를 연결해둔다. `pipeline.addLast()`가 O(1)이고, 메시지 전파는 포인터 따라가는 단순 호출이라 JIT가 잘 인라이닝한다.
 
@@ -415,7 +435,7 @@ CoR의 성능 문제는 두 가지다.
 
 **메서드 호출 비용**: N개 핸들러면 N번의 가상 메서드 호출이 발생한다. 대부분 인라이닝되지만, **인터페이스 기반 다형성**은 JIT가 구현체를 확정하기 어려워서 인라이닝 실패하기 쉽다. 핸들러가 많은 체인(20개 이상)에서는 이게 눈에 보인다.
 
-**조기 종료 vs 전체 순회**: 체인이 "처음 match된 핸들러가 처리" 세만틱이면 조기 종료로 평균 O(N/2)지만, "모든 핸들러가 처리" 세만틱이면 항상 O(N)이다. Servlet Filter는 후자에 가깝다. 로그 필터, 인증 필터, CORS 필터가 모두 모든 요청에 대해 실행된다.
+**조기 종료 vs 전체 순회**: 체인이 "처음 match된 핸들러가 처리" 세만틱이면 조기 종료로 평균 O(N/2)지만, "모든 핸들러가 처리" 세만틱이면 항상 O(N)이다. Servlet Filter는 후자에 가깝다. 로그 필터, 인증 필터, CORS 필터가 모두 모든 요청에서 실행된다.
 
 **분기 예측 실패**: 핸들러의 `canHandle()` 결과가 요청마다 다르게 분기되면 CPU의 분기 예측이 실패한다. 실무에서 문제가 되는 경우는 드물지만, 초당 수십만 요청을 처리하는 체인에서는 핸들러 순서를 **선택률이 높은 것부터** 배치하는 게 도움이 된다.
 
@@ -431,7 +451,7 @@ Template Method에는 세 종류의 메서드가 있다:
 
 Hook은 확장 지점이다. `HttpServlet.service()`가 좋은 예시로, `doGet`, `doPost`가 Hook이다. 기본 구현은 405 Method Not Allowed를 반환하고, 하위 클래스가 필요한 것만 오버라이드한다.
 
-실수하기 쉬운 지점은 **Hook이 공개(public)되면 외부에서 직접 호출할 수 있다**는 것이다. Template Method의 계약은 "외부는 `execute()`만 호출, 내부는 hook을 통해 확장"인데, Hook이 public이면 이 계약이 깨진다. `protected`로 두는 게 맞다.
+**Hook이 공개(public)되면 외부에서 직접 호출할 수 있어서** 실수하기 쉽다. Template Method의 계약은 "외부는 `execute()`만 호출, 내부는 hook으로 확장"인데, Hook이 public이면 이 계약이 깨진다. `protected`로 두는 게 맞다.
 
 ### 5.2 JIT 인라이닝 실패
 
@@ -443,7 +463,9 @@ JIT는 call site의 타입 프로파일을 기록한다:
 - 2개 타입이 보였음 → bimorphic. 둘 다 인라이닝 가능 (HotSpot은 최대 2개).
 - 3개 이상 → megamorphic. 인라이닝 실패. vtable lookup.
 
-Template Method를 쓰는 부모 클래스가 하나의 인스턴스로만 쓰이면 monomorphic이다. 하지만 `DataExporter` 같은 클래스가 CSV, JSON, XML 세 가지 구현체로 실행되는 테스트를 돌리면 megamorphic이 된다. 이러면 알고리즘 골격(`export()`)의 호출은 인라이닝되지만, 그 안의 `filter()`, `format()`, `write()` 호출은 vtable lookup이 된다.
+Template Method를 쓰는 부모 클래스가 하나의 인스턴스로만 쓰이면 monomorphic이다. 하지만 `DataExporter` 같은 클래스가 CSV, JSON, XML 세 가지 구현체로 실행되는 테스트를 돌리면 megamorphic이 된다.
+
+이러면 알고리즘 골격(`export()`)의 호출은 인라이닝되지만, 그 안의 `filter()`, `format()`, `write()` 호출은 vtable lookup이 된다.
 
 보통은 이게 문제가 안 된다. 진짜 hot path가 아닌 이상 메서드 호출 몇 번으로 성능이 망가지진 않는다. 문제가 되는 경우는:
 
@@ -486,7 +508,7 @@ Caretaker 역할은 Command 히스토리 스택이 겸한다. 브라우저의 �
 
 채널 기반 Event Bus는 Observer의 분산 버전 + Mediator다. Publisher는 "채널 X에 이벤트를 던진다"만 알고, Subscriber는 "채널 X를 구독한다"만 안다. 중간의 Event Bus가 라우팅을 맡는다.
 
-Kafka, RabbitMQ, Redis Pub/Sub가 이 구조를 네트워크 레벨로 올린 것이다. Spring `ApplicationEventMulticaster`도 프로세스 내 Event Bus다. EventBridge, SNS, EventGrid 같은 클라우드 서비스도 동일 패턴이다.
+Kafka, RabbitMQ, Redis Pub/Sub가 이 구조를 네트워크 레벨로 올렸다. Spring `ApplicationEventMulticaster`도 프로세스 내 Event Bus다. EventBridge, SNS, EventGrid 같은 클라우드 서비스도 동일 패턴이다.
 
 ### 6.3 Strategy + Factory = 플러그인 아키텍처
 
@@ -576,7 +598,11 @@ public class MyService {
 
 클래스가 `ApplicationListener`를 구현하지 않아도 되고, 명시적 등록도 필요 없다. 대신 Spring이 **리플렉션으로 `@EventListener` 메서드를 스캔**해서 내부적으로 Observer처럼 연결한다.
 
-이걸 두고 "패턴이 해체됐다"고 표현하기도 한다. 외형상으로는 POJO지만, 프레임워크가 뒤에서 패턴의 배선을 대신한다. 장점은 **비침투적(non-invasive)**이라는 것이고, 단점은 **컴파일 시점에 연결이 드러나지 않는다**는 것이다. IDE의 "Find Usages"로 이벤트 흐름을 추적하기 어려워진다. 운영에서 이벤트가 안 날아온다는 버그가 생기면, 리스너가 등록됐는지, 트랜잭션 phase가 맞는지, 비동기 설정은 어떤지를 코드가 아니라 **런타임 설정**에서 찾아야 한다.
+이걸 두고 "패턴이 해체됐다"고 표현하기도 한다. 외형상으로는 POJO지만, 프레임워크가 뒤에서 패턴의 배선을 대신한다.
+
+장점은 **비침투적(non-invasive)**이라는 것이고, 단점은 **컴파일 시점에 연결이 드러나지 않는다**는 것이다.
+
+IDE의 "Find Usages"로 이벤트 흐름을 추적하기 어려워진다. 운영에서 이벤트가 안 날아온다는 버그가 생기면, 리스너가 등록됐는지, 트랜잭션 phase가 맞는지, 비동기 설정은 어떤지를 코드가 아니라 **런타임 설정**에서 찾아야 한다.
 
 어노테이션 기반 패턴 해체가 주는 교훈은, **패턴이 언어의 한계를 극복하기 위한 장치**였다는 점이다. Java에 이벤트 시스템이 내장되어 있었다면 Observer 패턴이 이렇게 교과서에 실리지 않았을 것이다. Kotlin의 `delegate`, Scala의 `implicit`, C#의 `event` 키워드는 각자의 방식으로 행위 패턴을 언어 레벨로 흡수한 예시다.
 
@@ -687,7 +713,9 @@ class Subject {
 
 **CopyOnWriteArrayList**: 변경 시 배열 전체를 복사한다. 읽기(순회)는 락이 없고, 쓰기(add/remove)만 동기화된다. 발행이 잦고 구독 변경이 드물 때 적합하다. 약점은 8.4에서 다룬다.
 
-**Disruptor 스타일 ring buffer**: LMAX Disruptor는 producer-consumer 큐를 lock-free ring buffer로 구현한다. 발행자가 sequence를 받아 슬롯에 쓰고, 구독자가 sequence를 따라가며 읽는다. 락 대신 `volatile` 변수와 `Unsafe.putOrdered`로 메모리 가시성을 보장한다. 초당 수백만 이벤트가 나오는 시스템(거래소, 게임 서버)에서 쓴다.
+**Disruptor 스타일 ring buffer**: LMAX Disruptor는 producer-consumer 큐를 lock-free ring buffer로 구현한다. 발행자가 sequence를 받아 슬롯에 쓰고, 구독자가 sequence를 따라가며 읽는다.
+
+락 대신 `volatile` 변수와 `Unsafe.putOrdered`로 메모리 가시성을 보장한다. 초당 수백만 이벤트가 나오는 시스템(거래소, 게임 서버)에서 쓴다.
 
 ```java
 // Disruptor 사용 예
@@ -711,7 +739,7 @@ ringBuffer.publishEvent((e, seq) -> e.value = 42);
 
 `CopyOnWriteArrayList`의 이터레이터는 스냅샷 기반이라 CME를 안 던진다. 멀티스레드에서 안전하다는 인식이 있지만, 실무에서 두 가지 함정이 있다.
 
-**메모리 폭증**: 변경마다 배열 전체를 복사한다. 리스트가 10만 개 원소를 가지고 있고, 동시에 100개의 스레드가 각각 `add()`를 하면 100번의 배열 복사가 일어난다. GC가 짧은 수명을 가진 거대 배열을 처리하느라 STW가 길어진다. 운영에서 이 패턴 때문에 Old Gen이 부풀어 OOM이 나는 사례를 자주 본다.
+**메모리 폭증**: 변경마다 배열 전체를 복사한다. 리스트에 원소가 10만 개 있고, 동시에 100개의 스레드가 각각 `add()`를 하면 100번의 배열 복사가 일어난다. GC가 수명이 짧은 거대 배열을 처리하느라 STW가 길어진다. 운영에서 이 패턴 때문에 Old Gen이 부풀어 OOM이 나는 사례를 자주 본다.
 
 **오래된 이터레이터 보유**: 이터레이터는 생성 시점의 배열 스냅샷을 잡는다. 이터레이터가 long-lived하면, 그 스냅샷이 GC되지 않는다. 100MB 리스트의 이터레이터를 캐시에 잡아두면 100MB가 영원히 살아남는다. 이러면 변경 후 새 배열이 들어와도 옛 배열이 메모리에서 안 나간다.
 
@@ -739,12 +767,16 @@ class BadCache {
 
 마이크로서비스에서 여러 서비스를 거치는 트랜잭션은 ACID를 보장할 수 없다. 대신 각 서비스가 로컬 트랜잭션을 수행하고, 실패 시 **보상 트랜잭션(compensating transaction)**으로 되돌린다. 이게 Saga 패턴이다.
 
-Saga를 State 패턴 관점에서 보면, 각 단계가 상태이고 각 단계 종료가 상태 전이다.
+Saga를 State 패턴 관점에서 보면, 각 단계가 상태이고 각 단계 종료가 상태 전이다. 아래 도식은 결제승인과 재고차감 중 어느 단계에서 실패하느냐에 따라 Cancelled로 가는 경로가 달라지는 것을 보여준다.
 
-```
-[Created] → 결제승인 → [PaymentApproved] → 재고차감 → [InventoryReserved]
-                ↓ 실패                              ↓ 실패
-            [Cancelled]                       [PaymentRefunded] → [Cancelled]
+```mermaid
+stateDiagram-v2
+    [*] --> Created
+    Created --> PaymentApproved: 결제승인
+    PaymentApproved --> InventoryReserved: 재고차감
+    Created --> Cancelled: 결제승인 실패
+    PaymentApproved --> PaymentRefunded: 재고차감 실패
+    PaymentRefunded --> Cancelled
 ```
 
 구현 방식은 두 가지로 갈린다.
@@ -829,7 +861,7 @@ orders
     .to("enriched-orders");
 ```
 
-`filter`, `mapValues`, `reduce`는 각자 다른 처리 노드를 만든다. 각 노드는 들어온 레코드에 대해 자기 작업을 수행하고 다음으로 넘긴다. 이게 본문의 4절에서 다룬 CoR과 거의 같은 구조다. 차이는 노드 사이에 **partition shuffle**이나 **state store**가 끼어들 수 있다는 점이다.
+`filter`, `mapValues`, `reduce`는 각자 다른 처리 노드를 만든다. 각 노드는 들어온 레코드에 자기 작업을 수행하고 다음으로 넘긴다. 이게 본문의 4절에서 다룬 CoR과 거의 같은 구조다. 차이는 노드 사이에 **partition shuffle**이나 **state store**가 끼어들 수 있다는 점이다.
 
 상태 저장(`KTable`, `groupByKey().aggregate()`)이 들어가면 RocksDB 기반 로컬 state store가 생긴다. 이 state store를 순회할 때 `KeyValueIterator`를 쓰는데, RocksDB의 스냅샷 격리(snapshot isolation)를 이용한다.
 
@@ -980,7 +1012,7 @@ Listener의 `onEvent` 안에서 또 다른 Listener를 동적으로 등록하면
 
 운영에서 보는 변형은 더 미묘하다. Listener A가 이벤트를 받아 다른 비즈니스 로직을 실행하면서 다시 이벤트를 발행한다. 이 이벤트가 Subject로 돌아와 Listener A를 다시 호출한다. 무한 재귀가 시작된다. 스택 오버플로우로 죽는다.
 
-해결책은 발행 시점에 listener 리스트를 복사해서 순회하는 것이다.
+해결책은 발행 시점에 listener 리스트를 복사해서 순회한다.
 
 ```java
 public void publish(Event e) {
@@ -1113,7 +1145,9 @@ try (var scope = new StructuredTaskScope.ShutdownOnFailure()) {
 }
 ```
 
-다만 Virtual Thread가 만능은 아니다. **synchronized 블록 안에서 blocking IO**를 하면 carrier thread가 pin되어 다른 virtual thread를 못 받는다. JDK 21에서 이 제약이 일부 남아 있고, 24에서 거의 해소됐지만, `Object.wait()`, `synchronized`로 잠긴 `parkNanos` 같은 부분은 여전히 주의가 필요하다. `java.util.concurrent.locks.ReentrantLock`을 쓰면 이 문제가 없다.
+다만 Virtual Thread가 만능은 아니다. **synchronized 블록 안에서 blocking IO**를 하면 carrier thread가 pin되어 다른 virtual thread를 못 받는다.
+
+JDK 21에서 이 제약이 일부 남아 있고, 24에서 거의 해소됐지만, `Object.wait()`, `synchronized`로 잠긴 `parkNanos` 같은 부분은 여전히 주의가 필요하다. `java.util.concurrent.locks.ReentrantLock`을 쓰면 이 문제가 없다.
 
 ### 12.2 Kotlin Coroutine Flow와 Reactor의 비교
 
