@@ -1,14 +1,16 @@
 ---
 title: Kafka Consumer Group Rebalancing
 tags: [backend, messaging, event-driven, architecture]
-updated: 2026-10-23
+updated: 2026-12-05
 ---
 
 # Kafka Consumer Group Rebalancing
 
 컨슈머 그룹 리밸런싱은 파티션 소유권을 재배분하는 과정이다. 리밸런싱 자체는 정상 동작이지만, 잦은 리밸런싱은 처리를 멈추게 해서 컨슈머 지연을 만든다.
 
-리밸런스는 배압과 DLQ 문제에서 두 군데에 끼어든다. 배압으로 poll 간격이 늘어난 컨슈머가 그룹에서 쫓겨나는 입구가 되고, 쫓겨난 뒤에는 미커밋 구간의 재전달과 DLQ 전송 중이던 메시지의 유실·중복이라는 출구가 된다. 배압 쪽 원인은 [컨슈머 배압과 전달 보장 붕괴](Consumer_Backpressure.md), DLQ에 쌓인 메시지를 되돌리는 쪽은 [DLQ 재처리 자동화](DLQ_Reprocessing_Strategy.md)에서 다룬다. 이 문서는 그 사이에 있는 리밸런스의 동작을 다룬다.
+리밸런스는 배압과 DLQ 문제에서 두 군데에 끼어든다. 배압으로 poll 간격이 늘어난 컨슈머가 그룹에서 쫓겨나는 입구가 되고, 쫓겨난 뒤에는 미커밋 구간의 재전달과 DLQ 전송 중이던 메시지의 유실·중복이라는 출구가 된다.
+
+배압 쪽 원인은 [컨슈머 배압과 전달 보장 붕괴](Consumer_Backpressure.md), DLQ에 쌓인 메시지를 되돌리는 쪽은 [DLQ 재처리 자동화](DLQ_Reprocessing_Strategy.md)에서 다룬다. 이 문서는 그 사이에 있는 리밸런스의 동작을 다룬다.
 
 ## 리밸런스 트리거
 
@@ -133,7 +135,7 @@ sequenceDiagram
 | `onPartitionsAssigned` 인자 | 배정받은 전체 파티션 | 새로 받은 파티션만 |
 | 이동이 없는 컨슈머의 `onPartitionsRevoked` | 호출됨 | 호출되지 않음 |
 
-**Java 클라이언트 설정:**
+Java 클라이언트는 assignor 설정에 `CooperativeStickyAssignor`를 지정한다.
 
 ```java
 props.put(
@@ -142,7 +144,7 @@ props.put(
 );
 ```
 
-**kafkajs (Node.js):**
+Node.js의 kafkajs에서는 `partitionAssigners`에 `PartitionAssigners.cooperativeSticky`를 넣는다.
 
 ```typescript
 import { Kafka, PartitionAssigners } from 'kafkajs'
@@ -588,7 +590,9 @@ consumer.subscribe(topics, new ConsumerRebalanceListener() {
 
 `onPartitionsRevoked`에서 `commitSync`를 호출하면 파티션을 넘겨주기 전에 현재까지 처리한 offset을 커밋한다. 다음 컨슈머가 이어받을 때 중복 처리 범위가 줄어든다.
 
-`onPartitionsRevoked`가 호출되는 것은 정상적인 revoke일 때다. 세션 만료나 poll 간격 초과로 파티션을 이미 빼앗긴 경우에는 `onPartitionsLost`가 호출된다. 두 콜백은 성격이 다르다. `onPartitionsLost`의 기본 구현은 `onPartitionsRevoked`를 그대로 부르는데, 이때는 파티션 소유권이 이미 없으므로 `commitSync`가 실패한다. 커밋 코드를 `onPartitionsRevoked`에만 넣어 두면 lost 상황에서 예외가 콜백 밖으로 올라온다. 두 콜백을 따로 구현해야 한다.
+`onPartitionsRevoked`가 호출되는 것은 정상적인 revoke일 때다. 세션 만료나 poll 간격 초과로 파티션을 이미 빼앗긴 경우에는 `onPartitionsLost`가 호출된다. 두 콜백은 성격이 다르다.
+
+`onPartitionsLost`의 기본 구현은 `onPartitionsRevoked`를 그대로 부르는데, 이때는 파티션 소유권이 이미 없으므로 `commitSync`가 실패한다. 커밋 코드를 `onPartitionsRevoked`에만 넣어 두면 lost 상황에서 예외가 콜백 밖으로 올라온다. 두 콜백을 따로 구현해야 한다.
 
 콜백은 `poll()` 호출 안에서, 컨슈머 스레드로 실행된다. 콜백에서 쓴 시간은 리밸런스 제한 시간(`max.poll.interval.ms`)에 포함되므로 콜백 안에서 오래 기다리면 그 자체가 다음 리밸런스의 원인이 된다.
 
@@ -711,13 +715,17 @@ public class DlqAwareListener implements ConsumerRebalanceListener {
 - `onPartitionsLost` 경로에서는 이미 보낸 DLQ 메시지를 취소할 방법이 없다. 새 소유자가 같은 메시지를 다시 처리해서 DLQ가 중복되는 것은 받아들이고 헤더의 원본 offset으로 걸러낸다.
 - 콜백 안의 `get` 대기 시간은 위에서 말한 대로 리밸런스 제한 시간에 들어간다. 3초 타임아웃에 pending이 수백 건이면 대기 시간이 합쳐진다. pending 건수에 상한을 두거나 전체 대기에 데드라인을 걸어야 한다.
 
-DLQ 전송과 offset 커밋을 원자적으로 묶고 싶으면 트랜잭션 프로듀서의 `sendOffsetsToTransaction`을 쓴다. 커밋과 DLQ 적재가 함께 성공하거나 함께 취소되므로 유실과 중복이 모두 사라진다. 대신 컨슈머를 `read_committed`로 맞추고 `transactional.id` 관리와 fencing을 감당해야 한다. 조건과 비용은 [Kafka Exactly-Once Semantics](Kafka_Exactly_Once_Semantics.md)에 정리했다.
+DLQ 전송과 offset 커밋을 원자적으로 묶고 싶으면 트랜잭션 프로듀서의 `sendOffsetsToTransaction`을 쓴다. 커밋과 DLQ 적재가 함께 성공하거나 함께 취소되므로 유실과 중복이 모두 사라진다.
+
+대신 컨슈머를 `read_committed`로 맞추고 `transactional.id` 관리와 fencing을 감당해야 한다. 조건과 비용은 [Kafka Exactly-Once Semantics](Kafka_Exactly_Once_Semantics.md)에 정리했다.
 
 ## 배압이 컨슈머를 그룹 밖으로 밀어내는 흐름
 
 배압이 리밸런스로 이어지는 경로는 산수로 확인된다. `max.poll.records`가 500이고 메시지당 처리 시간이 평소 50ms라면 poll 한 번 사이의 간격은 25초다. 다운스트림이 느려져 메시지당 700ms가 걸리면 350초가 되어 기본값 300초를 넘긴다. 컨슈머는 죽지 않았고 heartbeat도 정상이다. 어긋난 것은 poll 간격 하나뿐이다.
 
-이 상황에서 컨슈머는 heartbeat 스레드가 poll 타이머 만료를 감지해서 스스로 LeaveGroup을 보낸다. 리밸런스가 끝난 뒤에야 다음 `poll()`이 호출되고, 그 사이 처리하던 배치의 커밋은 `CommitFailedException`으로 실패한다. 파티션은 다른 컨슈머로 넘어가지만 새 소유자도 같은 다운스트림을 호출하니 같은 지연을 겪는다. 원인이 컨슈머 개체가 아니라 다운스트림이라서 파티션을 옮겨도 낫지 않는다.
+이 상황에서 컨슈머는 heartbeat 스레드가 poll 타이머 만료를 감지해서 스스로 LeaveGroup을 보낸다. 리밸런스가 끝난 뒤에야 다음 `poll()`이 호출되고, 그 사이 처리하던 배치의 커밋은 `CommitFailedException`으로 실패한다.
+
+파티션은 다른 컨슈머로 넘어가지만 새 소유자도 같은 다운스트림을 호출하니 같은 지연을 겪는다. 원인이 컨슈머 개체가 아니라 다운스트림이라서 파티션을 옮겨도 낫지 않는다.
 
 ```mermaid
 flowchart TD
