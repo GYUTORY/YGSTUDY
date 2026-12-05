@@ -1,16 +1,20 @@
 ---
 title: ECS Cluster 생성과 설정
 tags: [aws, kubernetes, cloud]
-updated: 2026-04-22
+updated: 2026-12-05
 ---
 
 # ECS Cluster 생성과 설정
 
 ## 개요
 
-ECS Cluster는 실제로는 "논리적인 그룹 이름"에 더 가깝다. 쿠버네티스처럼 컨트롤 플레인 노드가 따로 돌아가는 것도 아니고, 클러스터 자체에 전용 리소스가 붙는 것도 아니다. `CreateCluster` API를 호출하면 AWS 내부 스케줄러가 "이 이름 아래로 들어올 Task/Service들을 관리하겠다"는 메타데이터를 만들 뿐이다. 그래서 클러스터를 만드는 작업 자체는 1초도 안 걸린다.
+ECS Cluster는 실제로는 "논리적인 그룹 이름"에 더 가깝다. 쿠버네티스처럼 컨트롤 플레인 노드가 따로 돌아가는 것도 아니고, 클러스터 자체에 전용 리소스가 붙는 것도 아니다. `CreateCluster` API를 호출하면 AWS 내부 스케줄러가 "이 이름 아래로 들어올 Task/Service들을 관리하겠다"는 메타데이터를 만들 뿐이다.
 
-문제는 그 빈 클러스터에 뭘 붙여 두느냐다. CapacityProvider를 안 걸어두면 Fargate 태스크를 띄울 때마다 Service에서 매번 지정해야 하고, Container Insights를 켜두지 않으면 한참 뒤에 "왜 CPU 그래프가 없지?" 하고 당황한다. executeCommandConfiguration을 기본값으로 두면 운영 중인 컨테이너에 `ecs execute-command`로 들어갈 수가 없다. 결국 클러스터 설정은 "Service 만들 때마다 매번 반복해서 지정할 것인가, 클러스터에 기본값으로 박아둘 것인가"의 문제다. 이 문서는 그 판단 기준을 실무 관점에서 정리한다.
+그래서 클러스터를 만드는 작업 자체는 1초도 안 걸린다.
+
+문제는 그 빈 클러스터에 뭘 붙여 두느냐다. CapacityProvider를 안 걸어두면 Fargate 태스크를 띄울 때마다 Service에서 매번 지정해야 하고, Container Insights를 켜두지 않으면 한참 뒤에 "왜 CPU 그래프가 없지?" 하고 당황한다.
+
+executeCommandConfiguration을 기본값으로 두면 운영 중인 컨테이너에 `ecs execute-command`로 들어갈 수가 없다. 결국 클러스터 설정은 "Service 만들 때마다 매번 반복해서 지정할 것인가, 클러스터에 기본값으로 박아둘 것인가"의 문제다. 이 문서는 그 판단 기준을 실무 관점에서 정리한다.
 
 ## 클러스터 이름 규칙
 
@@ -50,7 +54,9 @@ aws ecs put-cluster-capacity-providers \
 
 이 상태에서 Service를 만들 때 `capacityProviderStrategy`를 지정하지 않으면 방금 설정한 default가 적용된다. 위 예시라면 태스크 2개까지는 무조건 FARGATE로 띄우고, 그 이후로는 1:4 비율로 FARGATE와 FARGATE_SPOT에 분산한다.
 
-현장에서 FARGATE_SPOT을 섞는 비율은 워크로드 성격에 따라 크게 갈린다. 웹 API 같은 stateless 서비스는 50~80%를 SPOT으로 돌려도 큰 문제가 없다. Spot 회수는 2분 전에 SIGTERM이 들어오기 때문에 graceful shutdown만 잘 구현해두면 ALB가 알아서 connection draining으로 빼준다. 반대로 배치 워커나 long-running job은 중간에 회수되면 다시 처음부터 돌려야 해서 SPOT 비중을 줄이거나 아예 쓰지 않는다.
+현장에서 FARGATE_SPOT을 섞는 비율은 워크로드 성격에 따라 크게 갈린다. 웹 API 같은 stateless 서비스는 50~80%를 SPOT으로 돌려도 큰 문제가 없다.
+
+Spot 회수는 2분 전에 SIGTERM이 들어오기 때문에 graceful shutdown만 잘 구현해두면 ALB가 알아서 connection draining으로 빼준다. 반대로 배치 워커나 long-running job은 중간에 회수되면 다시 처음부터 돌려야 해서 SPOT 비중을 줄이거나 아예 쓰지 않는다.
 
 ### 커스텀 ASG 기반 CapacityProvider
 
@@ -74,13 +80,17 @@ aws ecs put-cluster-capacity-providers \
 
 여기서 자주 놓치는 포인트 두 개가 있다.
 
-**첫째, `managedTerminationProtection=ENABLED`를 켜두지 않으면 Auto Scaling이 태스크가 돌고 있는 인스턴스를 그냥 죽인다.** ASG는 기본적으로 "오래된 인스턴스부터 교체"하는데, 그 위에 태스크가 돌아가고 있는지 ECS에 물어보지 않는다. Managed termination protection을 켜면 ECS가 "이 인스턴스엔 아직 태스크가 있으니 죽이지 마"라고 보호 플래그를 걸어 준다. 배치 작업이 도는 중에 ASG scale-in이 걸려서 태스크가 중간에 날아간 적이 있으면 이 설정을 다시 확인해 봐야 한다.
+**첫째, `managedTerminationProtection=ENABLED`를 켜두지 않으면 Auto Scaling이 태스크가 돌고 있는 인스턴스를 그냥 죽인다.** ASG는 기본적으로 "오래된 인스턴스부터 교체"하는데, 그 위에 태스크가 돌아가고 있는지 ECS에 물어보지 않는다.
+
+Managed termination protection을 켜면 ECS가 "이 인스턴스엔 아직 태스크가 있으니 죽이지 마"라고 보호 플래그를 걸어 준다. 배치 작업이 도는 중에 ASG scale-in이 걸려서 태스크가 중간에 날아간 적이 있으면 이 설정을 다시 확인해 봐야 한다.
 
 **둘째, `targetCapacity`는 70~85 구간을 쓴다.** 100으로 두면 이론적으로 꽉 채워서 효율은 좋지만, scale-out이 트리거되는 임계점이 너무 좁아서 순간 부하에서 태스크가 PROVISIONING 상태로 몇 분씩 머문다. 반대로 50으로 두면 여유는 많지만 EC2 비용이 2배가 된다.
 
 ### default 전략을 걸지 말아야 하는 경우
 
-`defaultCapacityProviderStrategy`를 안 거는 것도 유효한 선택이다. 여러 팀이 한 클러스터를 공유하면서 팀마다 다른 compute 전략을 쓰고 싶을 때, default를 걸어두면 "실수로 default에 맞춰 띄워지는" 사고가 난다. 이런 경우엔 Service 정의에 반드시 `capacityProviderStrategy`를 명시하도록 PR 리뷰 룰로 강제하는 편이 낫다.
+`defaultCapacityProviderStrategy`를 안 거는 것도 유효한 선택이다.
+
+여러 팀이 한 클러스터를 공유하면서 팀마다 다른 compute 전략을 쓰고 싶을 때, default를 걸어두면 "실수로 default에 맞춰 띄워지는" 사고가 난다. 이런 경우엔 Service 정의에 반드시 `capacityProviderStrategy`를 명시하도록 PR 리뷰 룰로 강제하는 편이 낫다.
 
 ## containerInsights
 
@@ -94,7 +104,11 @@ aws ecs update-cluster-settings \
 
 ### 뭘 수집해주는가
 
-클러스터 단위로는 ClusterName 디멘션 아래로 CpuUtilized, MemoryUtilized, TaskCount, ServiceCount, ContainerInstanceCount 같은 지표가 1분 단위로 쌓인다. Service 단위로는 `ServiceName, ClusterName` 디멘션 아래 CpuUtilization, MemoryUtilization, DesiredTaskCount, PendingTaskCount, RunningTaskCount가 기록된다. Task 단위는 CloudWatch Logs에 `/aws/ecs/containerinsights/<cluster>/performance` 로그 그룹으로 JSON 이벤트가 흘러 들어가고, CloudWatch Logs Insights 쿼리로 태스크 개별 사용량을 확인할 수 있다.
+클러스터 단위로는 ClusterName 디멘션 아래로 CpuUtilized, MemoryUtilized, TaskCount, ServiceCount, ContainerInstanceCount 같은 지표가 1분 단위로 쌓인다.
+
+Service 단위로는 `ServiceName, ClusterName` 디멘션 아래 CpuUtilization, MemoryUtilization, DesiredTaskCount, PendingTaskCount, RunningTaskCount가 기록된다.
+
+Task 단위는 CloudWatch Logs에 `/aws/ecs/containerinsights/<cluster>/performance` 로그 그룹으로 JSON 이벤트가 흘러 들어가고, CloudWatch Logs Insights 쿼리로 태스크 개별 사용량을 확인할 수 있다.
 
 ### 비용
 
@@ -108,13 +122,17 @@ Container Insights는 공짜가 아니다. 정확히는 CloudWatch의 custom met
 
 ### 끄면 안 보이는 것
 
-Container Insights를 안 켜도 CloudWatch에 뜨는 기본 지표는 있다. `AWS/ECS` 네임스페이스의 CPUUtilization, MemoryUtilization은 Service 단위로 기본 제공된다. 하지만 이건 평균값이라 특정 태스크 하나가 CPU 100%를 치는 상황을 잡아내지 못한다. Task 개별 지표를 보려면 Container Insights가 필수다. "어느 태스크가 OOM으로 죽었는지 추적"하는 용도에선 켜두는 게 맞다.
+Container Insights를 안 켜도 CloudWatch에 뜨는 기본 지표는 있다. `AWS/ECS` 네임스페이스의 CPUUtilization, MemoryUtilization은 Service 단위로 기본 제공된다. 하지만 이건 평균값이라 특정 태스크 하나가 CPU 100%를 치는 상황을 잡아내지 못한다.
+
+Task 개별 지표를 보려면 Container Insights가 필수다. "어느 태스크가 OOM으로 죽었는지 추적"하는 용도에선 켜두는 게 맞다.
 
 ## executeCommandConfiguration
 
-`ecs execute-command`는 SSM Session Manager를 통해 돌아가는 컨테이너 안으로 shell을 열어주는 기능이다. docker exec의 ECS 버전이라고 보면 된다. 이걸 쓰려면 클러스터 레벨과 Service 레벨 양쪽에서 설정을 맞춰야 한다.
+`ecs execute-command`는 SSM Session Manager로 돌아가는 컨테이너 안에 shell을 열어주는 기능이다. docker exec의 ECS 버전이라고 보면 된다. 이걸 쓰려면 클러스터 레벨과 Service 레벨 양쪽에서 설정을 맞춰야 한다.
 
 ### 기본 흐름
+
+아래 도식은 `execute-command` 호출이 ECS API, SSM, 태스크 안의 Exec Agent를 거쳐 개발자 터미널로 출력이 돌아오기까지의 순서를 보여준다.
 
 ```mermaid
 sequenceDiagram
@@ -132,7 +150,9 @@ sequenceDiagram
     Task-->>Dev: stdout/stderr 스트리밍
 ```
 
-이게 동작하려면 Task의 taskRoleArn에 `ssmmessages:CreateControlChannel`, `CreateDataChannel`, `OpenControlChannel`, `OpenDataChannel` 권한이 있어야 한다. 태스크 컨테이너가 `init`을 받도록 Task Definition에 `enableExecuteCommand=true`가 설정되어 있어야 하며, Service도 `enableExecuteCommand=true`로 업데이트되어 있어야 한다.
+이게 동작하려면 Task의 taskRoleArn에 `ssmmessages:CreateControlChannel`, `CreateDataChannel`, `OpenControlChannel`, `OpenDataChannel` 권한이 있어야 한다.
+
+태스크 컨테이너가 `init`을 받도록 Task Definition에 `enableExecuteCommand=true`가 설정되어 있어야 하며, Service도 `enableExecuteCommand=true`로 업데이트되어 있어야 한다.
 
 ### 로깅 방식: OVERRIDE / DEFAULT / NONE
 
@@ -184,7 +204,9 @@ aws ecs update-cluster \
 
 이 설정을 걸어두면 Service 정의에서 `serviceConnectConfiguration.enabled=true`만 주면 나머지 namespace 지정은 생략할 수 있다. 안 걸어두면 Service마다 namespace ARN을 박아야 해서 IaC 코드가 지저분해진다.
 
-다만 namespace 기본값을 바꾸면 **이미 만들어진 Service는 자동으로 옮겨가지 않는다**. 기존 Service는 만들 때의 namespace를 계속 쓴다. 새로 만드는 Service부터 새 namespace 기본값을 따른다. 조직이 커지면서 namespace를 재편하는 경우 이 동작 때문에 이전 namespace에 서비스가 남아있어서 Cloud Map 리소스가 혼재되는 일이 생긴다.
+다만 namespace 기본값을 바꾸면 **이미 만들어진 Service는 자동으로 옮겨가지 않는다**. 기존 Service는 만들 때의 namespace를 계속 쓰고, 새로 만드는 Service부터 새 namespace 기본값을 따른다.
+
+조직이 커지면서 namespace를 재편하는 경우 이 동작 때문에 이전 namespace에 서비스가 남아있어서 Cloud Map 리소스가 혼재되는 일이 생긴다.
 
 ## 클러스터 태그 propagation
 
@@ -267,12 +289,16 @@ stage-account   -> stage-api, stage-batch
 dev-account     -> dev-api, dev-sandbox
 ```
 
-Account를 환경별로 나눈 조직이라면 account 안에서 도메인 단위로 자르면 충분하다. Account를 안 나눈 조직이라면 환경을 반드시 별개 클러스터로 둔다. "prod 클러스터 안에 dev namespace" 같은 구조는 권장하지 않는다. Service Connect namespace, Cloud Map, ALB listener rule 같은 것들이 클러스터 경계와 맞아야 운영이 깔끔하다.
+Account를 환경별로 나눈 조직이라면 account 안에서 도메인 단위로 자르면 충분하다. Account를 안 나눈 조직이라면 환경을 반드시 별개 클러스터로 둔다.
+
+"prod 클러스터 안에 dev namespace" 같은 구조는 권장하지 않는다. Service Connect namespace, Cloud Map, ALB listener rule 같은 것들이 클러스터 경계와 맞아야 운영이 깔끔하다.
 
 서비스가 계속 늘어나는 조직이라면 처음부터 도메인 단위로 3~5개 클러스터로 나눠두는 쪽이 낫다. 나중에 하나로 모으는 것보다 나중에 쪼개는 쪽이 훨씬 어렵다. 한 클러스터에 Service가 100개 넘어가기 시작하면 `describe-services` 응답이 느려지고, ECS 스케줄러 레이턴시도 눈에 띄게 영향을 받는다.
 
 ## 정리
 
-클러스터 설정은 별 거 없어 보이지만 한 번 잘못 박아두면 Service 레벨에서 계속 뒷처리를 해야 한다. CapacityProvider는 기본 전략과 함께 클러스터에 걸어두고, Container Insights는 prod만 켜고, executeCommandConfiguration은 감사 요구사항에 맞춰 OVERRIDE로 고정해두는 것이 운영 초기에 고려할 기본 세팅이다. Service Connect namespace도 클러스터에 default로 걸어두면 IaC 코드가 깔끔해진다.
+클러스터 설정은 별 거 없어 보이지만 한 번 잘못 박아두면 Service 레벨에서 계속 뒷처리를 해야 한다. 운영 초기 기본 세팅은 CapacityProvider를 기본 전략과 함께 클러스터에 걸고, Container Insights는 prod만 켜고, executeCommandConfiguration은 감사 요구사항에 맞춰 OVERRIDE로 고정하는 것이다.
+
+Service Connect namespace도 클러스터에 default로 걸어두면 IaC 코드가 깔끔해진다.
 
 그보다 더 중요한 건 "이 클러스터를 어떤 경계로 잡을 것인가"다. 환경, 팀, 도메인, 리전 — 이 네 축 중에서 어디를 기준으로 자를지 먼저 정해두면 나중에 클러스터가 난립하는 걸 막을 수 있다.
