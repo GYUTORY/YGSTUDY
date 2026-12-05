@@ -1,12 +1,14 @@
 ---
 title: Aurora MySQL vs RDS for MySQL 상세 비교
 tags: [aws, rdbms, mysql, database, monitoring, performance]
-updated: 2026-10-05
+updated: 2026-12-05
 ---
 
 # Aurora MySQL vs RDS for MySQL 상세 비교
 
-같은 "MySQL"이라 부르지만 Aurora MySQL과 RDS for MySQL은 엔진 내부 동작이 다르다. 둘 다 MySQL Wire 프로토콜을 말하고 SQL도 거의 같지만, 스토리지 계층, 복제 메커니즘, 페일오버 흐름, 파라미터 그룹의 디폴트값, max_connections 산정식, DDL 처리 방식까지 다른 부분이 곳곳에 숨어 있다. 운영하다 보면 "RDS에서 잘 돌던 쿼리가 Aurora로 옮기니 동작이 미묘하게 다르다"는 상황을 반드시 만난다.
+같은 "MySQL"이라 부르지만 Aurora MySQL과 RDS for MySQL은 엔진 내부 동작이 다르다. 둘 다 MySQL Wire 프로토콜을 말하고 SQL도 거의 같지만, 스토리지 계층, 복제 메커니즘, 페일오버 흐름, 파라미터 그룹의 디폴트값, max_connections 산정식, DDL 처리 방식까지 다른 부분이 곳곳에 숨어 있다.
+
+운영하다 보면 "RDS에서 잘 돌던 쿼리가 Aurora로 옮기니 동작이 미묘하게 다르다"는 상황을 반드시 만난다.
 
 이 문서는 두 엔진을 "MySQL 호환 엔진" 관점에서 비교한다. 클러스터 페일오버 운영 패턴은 [Aurora_DB_Cluster.md](Aurora_DB_Cluster.md)에서, RDS 일반 개념은 [RDS.md](RDS.md)에서 다룬다. Performance Insights에서 두 엔진의 차트가 어떻게 달라 보이는지는 13절에 따로 모았다.
 
@@ -77,7 +79,13 @@ aws rds create-db-instance \
   --availability-zone ap-northeast-2c
 ```
 
-여기서 두 가지가 바로 보인다. 첫째, **스토리지 옵션(`--allocated-storage`, `--iops`)이 클러스터 명령에 없다**. Aurora는 사용한 만큼 자동으로 늘고 IOPS도 별도로 프로비저닝하지 않는다. 둘째, **파라미터 그룹이 클러스터 레벨(`db-cluster-parameter-group`)과 인스턴스 레벨(`db-parameter-group`)로 갈라진다**. binlog_format, time_zone 같은 클러스터 전역 설정은 클러스터 그룹에, max_connections 같은 인스턴스 단위 설정은 인스턴스 그룹에 들어간다. RDS는 이 구분이 없어서 처음 Aurora로 옮기면 "어디에 넣어야 하지?"로 한 번씩 헤맨다.
+여기서 두 가지가 바로 보인다.
+
+첫째, **스토리지 옵션(`--allocated-storage`, `--iops`)이 클러스터 명령에 없다**. Aurora는 사용한 만큼 자동으로 늘고 IOPS도 별도로 프로비저닝하지 않는다.
+
+둘째, **파라미터 그룹이 클러스터 레벨(`db-cluster-parameter-group`)과 인스턴스 레벨(`db-parameter-group`)로 갈라진다**. binlog_format, time_zone 같은 클러스터 전역 설정은 클러스터 그룹에, max_connections 같은 인스턴스 단위 설정은 인스턴스 그룹에 들어간다.
+
+RDS는 이 구분이 없어서 처음 Aurora로 옮기면 "어디에 넣어야 하지?"로 한 번씩 헤맨다.
 
 엔드포인트도 다르다. Aurora는 클러스터에 4종류가 자동 생성된다.
 
@@ -114,6 +122,8 @@ flowchart LR
 
 ## 3. 스토리지 아키텍처 — 6 copies/3 AZ vs Multi-AZ 동기 복제
 
+아래 그림은 두 엔진의 저장 구조를 나란히 놓은 것이다. RDS Multi-AZ는 인스턴스마다 EBS가 하나씩 붙고, Aurora는 모든 인스턴스가 3개 AZ에 걸친 공유 볼륨 하나를 본다.
+
 ```mermaid
 flowchart TB
   subgraph RDS["RDS for MySQL Multi-AZ"]
@@ -148,7 +158,11 @@ RDS Multi-AZ는 Primary가 트랜잭션을 커밋할 때 Standby에 동기적으
 
 ### 3.2 Aurora의 6 copies / 3 AZ 쿼럼
 
-Aurora는 데이터를 4KB 페이지 단위로 쪼개서 **3개 AZ × 2 copy = 총 6 copy**로 분산 저장한다. 쓰기는 6개 중 4개에 도달하면 커밋(write quorum 4/6), 읽기 쿼럼은 6개 중 3개(3/6)다. 평소 읽기는 쿼럼을 쓰지 않는다. 엔진이 어느 스토리지 노드가 어느 시점까지 받았는지 추적하고 있어서, 버퍼 풀 미스가 나면 최신 상태가 확인된 노드 한 곳에 페이지를 요청한다. 읽기 쿼럼은 장애 후 복구 때 쓴다. 이 쿼럼 모델 덕분에 AZ 1개 + 디스크 1개가 동시에 죽어도(즉 6 copy 중 3개 손실) 서비스가 계속 돌아간다.
+Aurora는 데이터를 4KB 페이지 단위로 쪼개서 **3개 AZ × 2 copy = 총 6 copy**로 분산 저장한다. 쓰기는 6개 중 4개에 도달하면 커밋(write quorum 4/6), 읽기 쿼럼은 6개 중 3개(3/6)다.
+
+평소 읽기는 쿼럼을 쓰지 않는다. 엔진이 어느 스토리지 노드가 어느 시점까지 받았는지 추적하고 있어서, 버퍼 풀 미스가 나면 최신 상태가 확인된 노드 한 곳에 페이지를 요청한다. 읽기 쿼럼은 장애 후 복구 때 쓴다.
+
+이 쿼럼 모델 덕분에 AZ 1개 + 디스크 1개가 동시에 죽어도(즉 6 copy 중 3개 손실) 서비스가 계속 돌아간다.
 
 트러블슈팅 관점에서 의미 있는 차이는 두 가지다.
 
@@ -199,7 +213,9 @@ SHOW REPLICA STATUS\G
 
 ### 4.2 Aurora의 redo log 기반 전파
 
-Aurora Reader는 binlog를 받지 않는다. Writer가 만든 **redo log 레코드를 스토리지 쓰기와 별개 경로로 비동기로 받아**, 자기 buffer pool에 이미 올라와 있는 페이지에만 적용한다. 올라와 있지 않은 페이지는 나중에 필요할 때 공유 스토리지에서 읽으면 된다. SQL을 재실행할 필요가 없으니 트랜잭션 크기와 무관하다. 1000만 row UPDATE도 Writer가 redo log만 다 보내면 Reader는 거의 즉시 동기화된다.
+Aurora Reader는 binlog를 받지 않는다. Writer가 만든 **redo log 레코드를 스토리지 쓰기와 별개 경로로 비동기로 받아**, 자기 buffer pool에 이미 올라와 있는 페이지에만 적용한다. 올라와 있지 않은 페이지는 나중에 필요할 때 공유 스토리지에서 읽으면 된다.
+
+SQL을 재실행할 필요가 없으니 트랜잭션 크기와 무관하다. 1000만 row UPDATE도 Writer가 redo log만 다 보내면 Reader는 거의 즉시 동기화된다.
 
 체감 lag은 보통 10~30ms 수준, 부하가 높아도 100ms를 넘기 어렵다.
 
@@ -284,7 +300,9 @@ flowchart LR
   end
 ```
 
-여기서 한 가지 함정. Aurora 30초는 **데이터베이스 측면 페일오버 시간**이다. 애플리케이션 입장의 끊김은 더 길어질 수 있다. JDBC 드라이버의 DNS 캐시(JVM 기본 30초)나 HikariCP의 connection validation 주기에 따라 60~90초까지 늘어나기도 한다. 이 부분은 [Aurora_DB_Cluster.md](Aurora_DB_Cluster.md)에서 다룬다.
+여기서 한 가지 함정. Aurora 30초는 **데이터베이스 측면 페일오버 시간**이다. 애플리케이션 입장의 끊김은 더 길어질 수 있다. JDBC 드라이버의 DNS 캐시(JVM 기본 30초)나 HikariCP의 connection validation 주기에 따라 60~90초까지 늘어나기도 한다.
+
+이 부분은 [Aurora_DB_Cluster.md](Aurora_DB_Cluster.md)에서 다룬다.
 
 ---
 
@@ -303,7 +321,9 @@ flowchart LR
 
 첫째, **Aurora Standard는 I/O가 폭발하는 워크로드에서 RDS보다 훨씬 비싸진다**. Aurora Standard는 read I/O와 write I/O를 100만 건당 약 $0.20씩 따로 청구한다. 1만 IOPS를 한 달 내내 쓰면 26억 건이 되고, $520이 추가된다. RDS gp3는 12,000 IOPS를 정액으로 프로비저닝하면 끝이다.
 
-둘째, **I/O 1만 IOPS 부근에서 Aurora I/O-Optimized는 이미 RDS보다 싸고, 그 이상에서는 격차가 벌어진다**(위 표에서 $665 대 $700). AWS 자체 가이드도 "월 I/O 비용이 인스턴스 비용의 25%를 넘으면 I/O-Optimized로 전환 고려"라고 안내한다. I/O-Optimized는 한 번 켜면 30일간 변경할 수 없으니 한 달 정도 메트릭을 보고 결정하는 게 안전하다.
+둘째, **I/O 1만 IOPS 부근에서 Aurora I/O-Optimized는 이미 RDS보다 싸고, 그 이상에서는 격차가 벌어진다**(위 표에서 $665 대 $700).
+
+AWS 자체 가이드도 "월 I/O 비용이 인스턴스 비용의 25%를 넘으면 I/O-Optimized로 전환 고려"라고 안내한다. I/O-Optimized는 한 번 켜면 30일간 변경할 수 없으니 한 달 정도 메트릭을 보고 결정하는 게 안전하다.
 
 ```bash
 # CloudWatch에서 Aurora I/O 비용 추정 (월간 read + write I/O 합산)
@@ -369,7 +389,9 @@ SELECT * FROM information_schema.replica_host_status;
 | 사용 가능 엔진 | RDS, Aurora 둘 다 | **Aurora MySQL 1.x/2.x만** (3.x 미지원) |
 | 비용 | 백업 스토리지 + 새 인스턴스 | 변경 레코드 보관 시간당 과금 |
 
-Backtrack은 "방금 실수로 DELETE FROM users WHERE 1=1을 날렸다" 같은 상황에서 즉시 5분 전으로 되돌릴 수 있다. 단, **Aurora MySQL 3.x(MySQL 8.0 호환)에서는 Backtrack이 빠졌다**. 현재 신규 구축은 대부분 3.x이라 Backtrack을 쓸 일이 사실상 없다. 8.0 환경에서는 PITR로 새 클러스터를 만들고, 거기서 필요한 테이블만 mysqldump로 받아서 원본에 다시 넣는 방식으로 복구해야 한다.
+Backtrack은 "방금 실수로 DELETE FROM users WHERE 1=1을 날렸다" 같은 상황에서 즉시 5분 전으로 되돌릴 수 있다. 단, **Aurora MySQL 3.x(MySQL 8.0 호환)에서는 Backtrack이 빠졌다**.
+
+현재 신규 구축은 대부분 3.x이라 Backtrack을 쓸 일이 사실상 없다. 8.0 환경에서는 PITR로 새 클러스터를 만들고, 거기서 필요한 테이블만 mysqldump로 받아서 원본에 다시 넣는 방식으로 복구해야 한다.
 
 실수로 데이터를 지웠을 때 어느 경로를 타는지 정리하면 아래와 같다. 3.x에서는 왼쪽 가지(Backtrack)가 막혀 있어 PITR 경로만 남는다.
 
@@ -421,7 +443,11 @@ binlog를 켜면 stale read 가능성과 별개로 약간의 쓰기 오버헤드
 
 ### 9.2 innodb_flush_log_at_trx_commit, sync_binlog
 
-RDS는 ACID 보장을 위해 보통 `innodb_flush_log_at_trx_commit = 1`, `sync_binlog = 1`이 기본. Aurora MySQL은 **이 두 파라미터가 무의미하다**. Aurora의 commit은 redo log가 6 copy 중 4 copy에 도달하면 끝나므로, MySQL의 fsync 동기화 옵션은 동작하지 않는다. Aurora에서 이 값을 바꿔도 성능이나 내구성에 영향이 없다. 마이그레이션 전 벤치마크할 때 RDS 쪽 파라미터를 같이 맞춘다고 이걸 0으로 바꾸면 RDS만 더 빨라지고 비교가 깨진다.
+RDS는 ACID 보장을 위해 보통 `innodb_flush_log_at_trx_commit = 1`, `sync_binlog = 1`이 기본.
+
+Aurora MySQL은 **이 두 파라미터가 무의미하다**. Aurora의 commit은 redo log가 6 copy 중 4 copy에 도달하면 끝나므로, MySQL의 fsync 동기화 옵션은 동작하지 않는다. Aurora에서 이 값을 바꿔도 성능이나 내구성에 영향이 없다.
+
+마이그레이션 전 벤치마크할 때 RDS 쪽 파라미터를 같이 맞춘다고 이걸 0으로 바꾸면 RDS만 더 빨라지고 비교가 깨진다.
 
 ### 9.3 query_cache_*
 
@@ -517,7 +543,7 @@ flowchart TD
 
 Aurora MySQL 1.x에는 "Fast DDL"이라는 자체 기능이 있어서 NULLable 컬럼 추가를 메타데이터 변경만으로 끝낼 수 있었다. 하지만 **Aurora MySQL 3.x(8.0 호환)에서는 Fast DDL 대신 MySQL 8.0의 INSTANT ADD COLUMN을 그대로 쓴다**. 즉 동작은 RDS for MySQL 8.0과 같다.
 
-다른 점은 binlog 쪽이다. Aurora는 기본적으로 binlog가 꺼져 있어서 ALTER가 binlog를 안 만든다. Reader는 redo log를 통해 메타데이터 변경을 곧장 받는다. 그래서 **Aurora에서 INPLACE ALTER가 도는 동안 Reader lag이 RDS만큼 폭발하지 않는다**. ALTER 자체는 똑같이 오래 걸리지만, 복제 지연은 거의 없다.
+다른 점은 binlog 쪽이다. Aurora는 기본적으로 binlog가 꺼져 있어서 ALTER가 binlog를 안 만든다. Reader는 redo log로 메타데이터 변경을 곧장 받는다. 그래서 **Aurora에서 INPLACE ALTER가 도는 동안 Reader lag이 RDS만큼 폭발하지 않는다**. ALTER 자체는 똑같이 오래 걸리지만, 복제 지연은 거의 없다.
 
 운영 팁 하나. Aurora에서 `ALTER TABLE ... ALGORITHM=INSTANT`를 명시하면 INSTANT가 안 되는 경우 즉시 에러를 띄운다. 무거운 ALGORITHM으로 떨어지는 사고를 막는 안전장치로 쓸 수 있다.
 
@@ -543,17 +569,25 @@ ALTER TABLE orders
 
 I/O가 무거운 분석 워크로드(랜덤 읽기 많음, 버퍼풀 히트율 낮음)는 Aurora I/O-Optimized가 비용 면에서 RDS보다 유리해진다. 반대로 캐시 히트율이 95% 이상으로 안정적인 OLTP는 Aurora Standard나 RDS gp3 둘 다 비슷한 비용대로 떨어진다.
 
-마지막으로, **Aurora를 도입했으면 반드시 Reader Endpoint를 사용하는 read/write 분리가 코드 레벨에 있어야 한다**. Writer만 두드리는 구성이면 Aurora 비용을 내고 RDS 성능만 쓰는 셈이 된다. Spring의 `@Transactional(readOnly=true)` + AbstractRoutingDataSource로 Reader로 라우팅하는 패턴이 가장 일반적이다.
+마지막으로, **Aurora를 도입했으면 반드시 Reader Endpoint를 사용하는 read/write 분리가 코드 레벨에 있어야 한다**. Writer만 두드리는 구성이면 Aurora 비용을 내고 RDS 성능만 쓰는 셈이 된다.
+
+Spring의 `@Transactional(readOnly=true)` + AbstractRoutingDataSource로 Reader로 라우팅하는 패턴이 가장 일반적이다.
 
 ---
 
 ## 13. Performance Insights에서 Aurora는 다르게 보인다
 
-PI를 켜고 AAS와 Max vCPU 선을 읽는 방법은 [RDS_Performance_Insights.md](RDS_Performance_Insights.md)에, 이벤트 하나가 상위에 올라왔을 때 펼쳐 보는 확인 쿼리는 [RDS_Wait_Events_Reference.md](RDS_Wait_Events_Reference.md)에 있다. 이 절은 3~4절에서 본 구조 차이가 PI 차트에 어떤 모양으로 남는지만 적는다. 이벤트 이름은 AWS의 [Aurora MySQL 대기 이벤트 목록](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/AuroraMySQL.Reference.Waitevents.html) 기준이다. 직접 돌려서 얻은 출력은 싣지 않았고, 이름이 버전마다 바뀌는 경우가 있어 쓰는 클러스터의 PI에서 한 번은 확인해야 한다.
+PI를 켜고 AAS와 Max vCPU 선을 읽는 방법은 [RDS_Performance_Insights.md](RDS_Performance_Insights.md)에 있다.
+
+이벤트 하나가 상위에 올라왔을 때 펼쳐 보는 확인 쿼리는 [RDS_Wait_Events_Reference.md](RDS_Wait_Events_Reference.md)에 있다. 이 절은 3~4절에서 본 구조 차이가 PI 차트에 어떤 모양으로 남는지만 적는다.
+
+이벤트 이름은 AWS의 [Aurora MySQL 대기 이벤트 목록](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/AuroraMySQL.Reference.Waitevents.html) 기준이다. 직접 돌려서 얻은 출력은 싣지 않았고, 이름이 버전마다 바뀌는 경우가 있어 쓰는 클러스터의 PI에서 한 번은 확인해야 한다.
 
 ### 13.1 쓰기 경로와 읽기 경로가 갈라진다
 
-RDS에서는 Primary와 Read Replica가 각자 자기 EBS를 갖는다. Aurora에서는 Writer와 Reader가 같은 클러스터 볼륨을 보고, 인스턴스 사이에는 redo 스트림만 오간다. 그래서 같은 인스턴스 안에서도 쓰기 대기와 읽기 대기가 서로 다른 경로를 기다린다. 아래 그림에서 실선은 쓰기와 읽기 미스가 스토리지로 향하는 길이고, 점선은 Reader로 가는 redo 전달이다. 간선에 붙인 문구가 그 구간에서 PI나 CloudWatch에 찍히는 이름이다.
+RDS에서는 Primary와 Read Replica가 각자 자기 EBS를 갖는다. Aurora에서는 Writer와 Reader가 같은 클러스터 볼륨을 보고, 인스턴스 사이에는 redo 스트림만 오간다. 그래서 같은 인스턴스 안에서도 쓰기 대기와 읽기 대기가 서로 다른 경로를 기다린다.
+
+아래 그림에서 실선은 쓰기와 읽기 미스가 스토리지로 향하는 길이고, 점선은 Reader로 가는 redo 전달이다. 간선에 붙인 문구가 그 구간에서 PI나 CloudWatch에 찍히는 이름이다.
 
 ```mermaid
 flowchart LR
@@ -582,7 +616,9 @@ Writer의 커밋 대기는 6개 중 네 번째로 빠른 노드의 응답 시간
 
 Reader에는 커밋할 redo가 없다. Reader의 PI에서 이 이벤트가 안 보이는 것이 정상이고, Reader의 대기는 CPU와 `innodb_data_file`로 몰린다. Reader를 늘려도 쓰기 지연은 달라지지 않는다.
 
-읽기 미스는 Writer와 Reader가 각자 낸다. Reader 4대가 같은 테이블을 서로 다른 시간에 훑으면 스토리지 읽기도 각자 한 번씩 나간다. 클러스터 단위 `VolumeReadIOPs`는 이 합이고 Aurora Standard에서는 6절의 I/O 요금으로 이어진다. Reader에서 `innodb_data_file` 대기가 상위로 올라오면 인스턴스 클래스보다 그 Reader에 어떤 쿼리가 라우팅되는지를 먼저 본다.
+읽기 미스는 Writer와 Reader가 각자 낸다. Reader 4대가 같은 테이블을 서로 다른 시간에 훑으면 스토리지 읽기도 각자 한 번씩 나간다.
+
+클러스터 단위 `VolumeReadIOPs`는 이 합이고 Aurora Standard에서는 6절의 I/O 요금으로 이어진다. Reader에서 `innodb_data_file` 대기가 상위로 올라오면 인스턴스 클래스보다 그 Reader에 어떤 쿼리가 라우팅되는지를 먼저 본다.
 
 Writer는 데이터 페이지를 스토리지에 내려쓰지 않고 redo만 보낸다. RDS MySQL에서 보이던 더티 페이지 flush와 doublewrite 쪽 쓰기 대기가 Aurora Writer의 PI에는 거의 올라오지 않는다. RDS에서 Aurora로 옮긴 직후 `innodb_data_file`의 구성이 읽기 위주로 바뀌는 것은 이 때문이다.
 
@@ -598,7 +634,9 @@ Writer는 데이터 페이지를 스토리지에 내려쓰지 않고 redo만 보
 | 결과를 클라이언트에 넘기는 시간 | 전용 이벤트로 분리되지 않는 경우가 많다 | `io/aurora_respond_to_client` | DB가 아니라 앱의 수신 속도나 결과셋 크기 문제다 |
 | 복제 지연 | Replica 쪽 SQL thread 지연 | Writer 대기 이벤트로 안 나옴 | 13.3 참고 |
 
-Aurora PostgreSQL은 커밋 자리가 `IO:XactSync`로 찍힌다. 일반 RDS PostgreSQL의 `IO:WALWrite`, `IO:WALSync`와 같은 증상을 가리킨다. 이 이벤트들의 원인과 조치는 [RDS_Wait_Events_Reference.md](RDS_Wait_Events_Reference.md)의 3.5절과 4.3절에 있다. 커밋 대기에 대한 조치는 두 엔진 모두 건건이 커밋하던 것을 묶는 것이고, `innodb_flush_log_at_trx_commit`은 9.2절에서 본 것처럼 Aurora에서 손댈 자리가 아니다.
+Aurora PostgreSQL은 커밋 자리가 `IO:XactSync`로 찍힌다. 일반 RDS PostgreSQL의 `IO:WALWrite`, `IO:WALSync`와 같은 증상을 가리킨다. 이 이벤트들의 원인과 조치는 [RDS_Wait_Events_Reference.md](RDS_Wait_Events_Reference.md)의 3.5절과 4.3절에 있다.
+
+커밋 대기 조치는 두 엔진 모두 건건이 커밋하던 것을 묶는 것이고, `innodb_flush_log_at_trx_commit`은 9.2절에서 본 것처럼 Aurora에서 손댈 자리가 아니다.
 
 ### 13.3 복제 지연은 대기 이벤트로 안 보인다
 
@@ -610,7 +648,9 @@ Writer는 redo 스트림을 Reader로 비동기로 보내고, 커밋은 Reader�
 | Reader 인스턴스의 PI | AAS가 Max vCPU 선 위인지. 선 위인 구간에서 지연이 같이 오르는 경우가 있다 |
 | Writer의 CloudWatch `RollbackSegmentHistoryListLength` | Reader에서 오래 열려 있는 트랜잭션이 Writer의 undo 정리를 붙잡고 있는지 |
 
-세 번째 줄은 놓치기 쉽다. Aurora MySQL에서는 Reader에서 시작한 긴 쿼리나 열어 둔 트랜잭션이 Writer의 purge를 늦추는 경우가 있다. Writer 쪽에서는 쿼리도 안 바뀌고 부하도 그대로인데 `io/table/sql/handler`가 며칠에 걸쳐 천천히 오르는 모양으로 나타난다. 기록해 둔 평소 값과 비교해 History list length가 계속 자란다면 Reader에서 도는 리포트 쿼리를 찾는다.
+세 번째 줄은 놓치기 쉽다. Aurora MySQL에서는 Reader에서 시작한 긴 쿼리나 열어 둔 트랜잭션이 Writer의 purge를 늦추는 경우가 있다.
+
+Writer 쪽에서는 쿼리도 안 바뀌고 부하도 그대로인데 `io/table/sql/handler`가 며칠에 걸쳐 천천히 오르는 모양으로 나타난다. 기록해 둔 평소 값과 비교해 History list length가 계속 자란다면 Reader에서 도는 리포트 쿼리를 찾는다.
 
 증상이 Writer에서 나타나지만 원인은 Reader에 있는 연쇄를 그림으로 보면 아래와 같다. 화살표를 따라가면 Writer에서 확인할 지표와 Reader에서 찾을 대상이 각각 어디인지 드러난다.
 
@@ -638,9 +678,13 @@ LIMIT 5;
 
 ### 13.4 Serverless에서 AAS를 읽는 기준
 
-Aurora Serverless v1은 PI를 지원하지 않는다. AAS 시계열이 없으니 CloudWatch 지표, 슬로우 쿼리 로그, 접속해서 `information_schema.processlist`를 직접 조회하는 방식으로 가야 한다. v2는 PI를 지원한다. 지원 범위는 [Database Insights 지원 범위](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_DatabaseInsights.Engines.html) 표에서 확인한다.
+Aurora Serverless v1은 PI를 지원하지 않는다. AAS 시계열이 없으니 CloudWatch 지표, 슬로우 쿼리 로그, 접속해서 `information_schema.processlist`를 직접 조회하는 방식으로 가야 한다.
 
-v2의 문제는 PI 차트의 기준선이 고정이 아니라는 점이다. Provisioned에서는 Max vCPU 선이 평평하다. v2에서는 ACU가 오르내리면 선도 같이 움직인다. 같은 AAS 6이어도 ACU가 낮은 새벽에는 선 위이고 ACU가 높은 낮에는 선 아래일 수 있다. 그래서 AAS의 절대값에 알람을 걸거나 "평소 AAS는 4 정도"라고 외우는 방식이 v2에서는 맞지 않는다. 읽는 규칙은 다섯 가지다.
+v2는 PI를 지원한다. 지원 범위는 [Database Insights 지원 범위](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_DatabaseInsights.Engines.html) 표에서 확인한다.
+
+v2의 문제는 PI 차트의 기준선이 고정이 아니라는 점이다. Provisioned에서는 Max vCPU 선이 평평하다. v2에서는 ACU가 오르내리면 선도 같이 움직인다.
+
+같은 AAS 6이어도 ACU가 낮은 새벽에는 선 위이고 ACU가 높은 낮에는 선 아래일 수 있다. 그래서 AAS의 절대값에 알람을 걸거나 "평소 AAS는 4 정도"라고 외우는 방식이 v2에서는 맞지 않는다. 읽는 규칙은 다섯 가지다.
 
 1. AAS는 같은 시각의 선과만 비교한다. 다른 시간대에서 본 선 높이를 기억해서 대입하지 않는다.
 2. ServerlessDatabaseCapacity(ACU)를 PI와 같은 시간축에 겹쳐 본다. ACU가 오르는 중이면 선도 따라 올라오고, AAS가 선 위로 나간 구간은 스케일업을 기다리는 몇 초일 수 있다.
@@ -661,7 +705,9 @@ flowchart TD
   F -->|"아니오"| H["Lock 또는 IO 가 성분<br/>ACU 는 CPU·메모리·네트워크로 움직이므로 안 오른다<br/>대기 이벤트 쪽으로"]
 ```
 
-알람도 같은 이유로 바꿔야 한다. AAS 절대값 대신 CPU 성분인 `DBLoadCPU`와 `ACUUtilization`을 같이 본다. ACUUtilization이 높고 DBLoadCPU가 높으면 용량 문제이고, DBLoadCPU만 낮은데 `DBLoad`가 높으면 대기 이벤트 문제다. 같은 AAS 숫자가 용량 문제일 수도 경합 문제일 수도 있다는 점은 Provisioned와 같고, 달라진 것은 기준선이 움직인다는 점뿐이다.
+알람도 같은 이유로 바꿔야 한다. AAS 절대값 대신 CPU 성분인 `DBLoadCPU`와 `ACUUtilization`을 같이 본다. ACUUtilization이 높고 DBLoadCPU가 높으면 용량 문제이고, DBLoadCPU만 낮은데 `DBLoad`가 높으면 대기 이벤트 문제다.
+
+같은 AAS 숫자가 용량 문제일 수도 경합 문제일 수도 있다는 점은 Provisioned와 같고, 달라진 것은 기준선이 움직인다는 점뿐이다.
 
 ---
 
