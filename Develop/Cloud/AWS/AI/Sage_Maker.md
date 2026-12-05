@@ -1,7 +1,7 @@
 ---
 title: Amazon SageMaker 실무 활용
 tags: [aws, ai, cloud]
-updated: 2026-08-05
+updated: 2026-12-05
 ---
 
 # Amazon SageMaker 실무 활용
@@ -16,9 +16,13 @@ SageMaker를 처음 접했을 때 가장 혼란스러웠던 건 "이게 하나�
 
 ### Studio와 Notebook Instance의 차이
 
-Studio는 웹 기반 IDE로 JupyterLab 기반에 SageMaker 기능을 통합한 것이다. Notebook Instance는 EC2 인스턴스 위에 Jupyter Server를 띄운 옛날 방식이다. 신규 프로젝트라면 Studio를 써야 한다. Notebook Instance는 인스턴스를 켜놓으면 요금이 계속 나가고, 커널 따로 컴퓨팅 따로 분리가 안 되어 리소스 낭비가 심하다.
+Studio는 JupyterLab 기반 웹 IDE에 SageMaker 기능을 통합했다. Notebook Instance는 EC2 인스턴스 위에 Jupyter Server를 띄운 옛날 방식이다.
 
-Studio에서도 한 가지 주의점이 있는데, Jupyter Server 앱과 Kernel Gateway 앱이 별도로 과금된다. 노트북을 닫아도 커널이 살아 있으면 요금이 계속 나간다. Studio UI 좌측에서 "Running Instances and Kernels" 패널을 열어서 불필요한 커널을 직접 Shut down 해야 한다. 이걸 모르고 팀 전체가 Studio를 쓰다가 월 수백 달러씩 새는 경우를 자주 본다.
+신규 프로젝트라면 Studio를 써야 한다. Notebook Instance는 인스턴스를 켜놓으면 요금이 계속 나가고, 커널 따로 컴퓨팅 따로 분리가 안 되어 리소스 낭비가 심하다.
+
+Studio에서도 한 가지 주의점이 있는데, Jupyter Server 앱과 Kernel Gateway 앱이 별도로 과금된다. 노트북을 닫아도 커널이 살아 있으면 요금이 계속 나간다.
+
+Studio UI 좌측에서 "Running Instances and Kernels" 패널을 열어서 불필요한 커널을 직접 Shut down 해야 한다. 이걸 모르고 팀 전체가 Studio를 쓰다가 월 수백 달러씩 새는 경우를 자주 본다.
 
 Idle shutdown을 강제하려면 lifecycle configuration script를 도메인에 붙여서 일정 시간 이상 유휴 상태인 앱을 자동 종료하게 설정해야 한다.
 
@@ -42,9 +46,13 @@ Studio JupyterLab을 처음 열면 좌측에 SageMaker 리소스 패널, 가운�
 
 먼저 인스턴스 타입을 고른다. 우상단의 인스턴스 칩을 클릭하면 변경 가능한 타입 목록이 나오는데, 변경 시점에 현재 커널이 종료되고 새 인스턴스로 옮겨진다. 메모리에 올려둔 변수는 다 날아간다. 큰 데이터프레임을 계속 들고 있어야 한다면 변경 전에 `df.to_parquet("/home/sagemaker-user/cache.parquet")`처럼 EBS에 직렬화해두고 다시 읽는 게 안전하다.
 
-커널 선택은 좌측 위 커널 표시를 누르면 이미지 + Python 버전 조합으로 뜬다. 이미지가 PyTorch 2.x를 포함하면 별도 설치 없이 바로 임포트 가능하다. 추가 패키지가 필요하면 노트북 첫 셀에 `%pip install -q transformers==4.40.0` 식으로 박아두는 게 표준이다. `!pip install`은 셸 스코프라 패키지 위치가 꼬이는 경우가 가끔 있어서 매직 명령(`%pip`)을 권장한다.
+커널 선택은 좌측 위 커널 표시를 누르면 이미지 + Python 버전 조합으로 뜬다. 이미지가 PyTorch 2.x를 포함하면 별도 설치 없이 바로 임포트 가능하다.
 
-S3 데이터 접근은 `sagemaker.Session().default_bucket()`으로 기본 버킷을 잡거나, AWS CLI를 그대로 쓴다. 노트북 인스턴스에는 SageMaker Execution Role이 자동으로 붙어 있어서 별도 자격 증명 없이 boto3가 동작한다. 단, 회사 정책으로 별도 KMS 키가 걸린 버킷이라면 Role에 KMS Decrypt 권한이 빠져 있을 가능성이 높다.
+추가 패키지가 필요하면 노트북 첫 셀에 `%pip install -q transformers==4.40.0` 식으로 박아두는 게 표준이다. `!pip install`은 셸 스코프라 패키지 위치가 꼬이는 경우가 가끔 있어서 매직 명령(`%pip`)을 권장한다.
+
+S3 데이터 접근은 `sagemaker.Session().default_bucket()`으로 기본 버킷을 잡거나, AWS CLI를 그대로 쓴다. 노트북 인스턴스에는 SageMaker Execution Role이 자동으로 붙어 있어서 별도 자격 증명 없이 boto3가 동작한다.
+
+단, 회사 정책으로 별도 KMS 키가 걸린 버킷이라면 Role에 KMS Decrypt 권한이 빠져 있을 가능성이 높다.
 
 ```python
 import sagemaker, boto3, pandas as pd
@@ -90,7 +98,9 @@ estimator.fit({"train": f"s3://{bucket}/datasets/train/"}, wait=False)
 
 핵심은 "학습 시간만큼만 돈을 낸다"는 점이다. 학습이 10분 걸리면 10분치만 과금된다. 그래서 비싼 GPU 인스턴스를 Notebook에 띄워놓고 학습하는 것보다, 개발은 저렴한 CPU 인스턴스에서 하고 학습만 Training Job으로 돌리는 게 훨씬 싸다.
 
-Training Job은 시작될 때마다 새 인스턴스를 프로비저닝해서 컨테이너 이미지를 내려받는다. 코드 한 줄 바꾸고 다시 돌리면 매번 수 분의 부팅 오버헤드가 발생한다. 반복 실험이 잦으면 `keep_alive_period_in_seconds`를 줘서 Warm Pool을 활성화하면 같은 인스턴스를 재사용해 부팅 시간을 거의 0으로 줄일 수 있다. 단, Warm Pool 동안에도 인스턴스 시간 요금이 그대로 나가므로 짧게(예: 600초) 잡아야 한다.
+Training Job은 시작될 때마다 새 인스턴스를 프로비저닝해서 컨테이너 이미지를 내려받는다. 코드 한 줄 바꾸고 다시 돌리면 매번 수 분의 부팅 오버헤드가 발생한다.
+
+반복 실험이 잦으면 `keep_alive_period_in_seconds`를 줘서 Warm Pool을 활성화하면 같은 인스턴스를 재사용해 부팅 시간을 거의 0으로 줄일 수 있다. 단, Warm Pool 동안에도 인스턴스 시간 요금이 그대로 나가므로 짧게(예: 600초) 잡아야 한다.
 
 ```python
 estimator = PyTorch(
@@ -182,6 +192,8 @@ Batch Transform은 엔드포인트 유지 비용이 없어서 대량 일괄 추�
 
 ### 선택 기준
 
+아래 도식은 네 가지 방식 중 무엇을 고를지 정하는 순서를 보여준다. 실시간 필요 여부를 먼저 가르고, 그다음 트래픽 패턴이나 처리 시간으로 좁힌다.
+
 ```mermaid
 flowchart TD
     A[추론 요구사항] --> B{실시간 필요?}
@@ -230,7 +242,7 @@ Multi-Model Endpoint는 B2B SaaS에서 테넌트별 모델을 서빙할 때 특�
 
 ## Inference Components
 
-Inference Components는 비교적 최근에 추가된 방식인데, 하나의 엔드포인트에 서로 다른 컨테이너 이미지를 가진 모델 여러 개를 올릴 수 있다. Multi-Model Endpoint가 같은 이미지에 모델만 다른 경우라면, Inference Components는 모델별로 컨테이너·프레임워크·CPU·GPU 메모리 할당량을 따로 지정한다.
+Inference Components는 비교적 최근에 추가된 방식인데, 하나의 엔드포인트에 서로 다른 컨테이너 이미지를 쓰는 모델 여러 개를 올릴 수 있다. Multi-Model Endpoint가 같은 이미지에 모델만 다른 경우라면, Inference Components는 모델별로 컨테이너·프레임워크·CPU·GPU 메모리 할당량을 따로 지정한다.
 
 ```python
 sm_client.create_inference_component(
@@ -306,7 +318,9 @@ client.put_scaling_policy(
 
 ## 인스턴스 비용 감각
 
-비용 최적화 이야기를 하기 전에, 어떤 인스턴스가 얼마쯤 하는지 감을 잡아야 의사결정이 빨라진다. 정확한 가격은 리전과 시기에 따라 변하지만, `us-east-1` 기준 대략적인 시간당 단가는 다음 정도다(2026년 초 기준, 온디맨드 가격). 작업 전에 [SageMaker Pricing](https://aws.amazon.com/sagemaker/pricing/) 페이지에서 최신 단가를 확인하는 습관을 들여야 한다.
+비용 최적화 이야기를 하기 전에, 어떤 인스턴스가 얼마쯤 하는지 감을 잡아야 의사결정이 빨라진다. 정확한 가격은 리전과 시기에 따라 변하지만, `us-east-1` 기준 대략적인 시간당 단가는 다음 정도다(2026년 초 기준, 온디맨드 가격).
+
+작업 전에 [SageMaker Pricing](https://aws.amazon.com/sagemaker/pricing/) 페이지에서 최신 단가를 확인하는 습관을 들여야 한다.
 
 | 카테고리 | 인스턴스 | 대략 단가($/h) | 주 용도 |
 |---------|----------|---------------|---------|
@@ -324,7 +338,11 @@ client.put_scaling_policy(
 
 이 표를 처음 보면 `ml.p5.48xlarge`가 시간당 100달러 가까이라는 게 비현실적으로 느껴진다. 한 달 24시간 켜두면 7만 달러다. 그래서 큰 학습은 반드시 일회성 Training Job으로 돌리고, 끝나는 즉시 자동 종료되도록 설계한다.
 
-엔드포인트 비용을 빠르게 추산하는 공식은 단순하다. `시간당 단가 × 24 × 30 × 인스턴스 수`. `ml.g5.xlarge` 1대를 24시간 띄워두면 한 달 약 1015달러다. `initial_instance_count=2`로 시작하면 2030달러부터 출발한다. Auto Scaling으로 평균 3대가 떠 있으면 3000달러를 넘는다. 추론 트래픽 자체는 무료라는 점도 자주 까먹는데, 비용 계산에서 핵심은 "인스턴스가 켜져 있는 시간"뿐이다.
+엔드포인트 비용을 빠르게 추산하는 공식은 단순하다. `시간당 단가 × 24 × 30 × 인스턴스 수`.
+
+`ml.g5.xlarge` 1대를 24시간 띄워두면 한 달 약 1015달러다. `initial_instance_count=2`로 시작하면 2030달러부터 출발한다.
+
+Auto Scaling으로 평균 3대가 떠 있으면 3000달러를 넘는다. 추론 트래픽 자체는 무료라는 점도 자주 까먹는데, 비용 계산에서 핵심은 "인스턴스가 켜져 있는 시간"뿐이다.
 
 학습 비용은 다르게 계산한다. `시간당 단가 × 학습 시간 × 인스턴스 수`만 내면 된다. `ml.g5.xlarge`로 4시간짜리 학습을 100번 돌리면 564달러 수준이고, Spot을 쓰면 같은 작업을 100~200달러로 줄일 수 있다.
 
@@ -341,7 +359,9 @@ SageMaker 비용의 대부분은 엔드포인트 인스턴스 시간이다. 여�
 
 **인스턴스 타입을 다시 본다.** 초보자들이 무조건 `ml.g5.xlarge` 같은 비싼 GPU 인스턴스를 쓰는데, 모델이 작거나 CPU에서도 충분한 지연시간으로 돈다면 `ml.c6i`, `ml.m6i` 같은 CPU 인스턴스가 훨씬 싸다. CPU/GPU 둘 다 벤치마크를 돌려보고 결정해야 한다.
 
-**Inferentia/Graviton을 고려한다.** AWS가 설계한 Inferentia 칩(ml.inf1, ml.inf2)은 GPU 대비 절반 이하 가격에 비슷한 추론 성능을 낸다. 단, 모델을 Neuron SDK로 컴파일해야 해서 초기 작업이 필요하다. Transformer 모델은 대부분 지원되지만, 커스텀 연산이 있으면 컴파일이 안 될 수 있다. Graviton 기반 ml.c7g, ml.m7g도 CPU 추론에서 비용 대비 성능이 좋다.
+**Inferentia/Graviton을 고려한다.** AWS가 설계한 Inferentia 칩(ml.inf1, ml.inf2)은 GPU 대비 절반 이하 가격에 비슷한 추론 성능을 낸다. 단, 모델을 Neuron SDK로 컴파일해야 해서 초기 작업이 필요하다. Transformer 모델은 대부분 지원되지만, 커스텀 연산이 있으면 컴파일이 안 될 수 있다.
+
+Graviton 기반 ml.c7g, ml.m7g도 CPU 추론에서 비용 대비 성능이 좋다.
 
 **Savings Plan을 건다.** 엔드포인트가 24시간 떠 있다면 SageMaker Savings Plan으로 40~60% 할인된다. 1년/3년 약정이고 약정한 인스턴스 시간만큼 할인 요금이 적용된다. 유휴 시간이 많은 개발용 엔드포인트에는 맞지 않는다.
 
@@ -427,7 +447,7 @@ pipeline.upsert(role_arn=role)
 pipeline.start()
 ```
 
-핵심은 Model Registry와의 연동이다. 학습된 모델을 Model Package로 등록하고 승인 상태를 PendingManualApproval로 두면, 자동 학습이 돌아도 사람이 승인하기 전까지는 프로덕션에 배포되지 않는다. 승인되면 EventBridge를 통해 배포 Lambda가 트리거되어 스테이징 엔드포인트 → 카나리 → 프로덕션 순으로 배포하는 식으로 구성한다.
+핵심은 Model Registry와의 연동이다. 학습된 모델을 Model Package로 등록하고 승인 상태를 PendingManualApproval로 두면, 자동 학습이 돌아도 사람이 승인하기 전까지는 프로덕션에 배포되지 않는다. 승인되면 EventBridge가 배포 Lambda를 트리거해서 스테이징 엔드포인트 → 카나리 → 프로덕션 순으로 배포하는 식으로 구성한다.
 
 Pipelines를 쓰다가 자주 겪는 문제는 캐싱이다. `cache_config`를 `enabled=True`로 두면 동일한 입력과 코드의 스텝은 이전 결과를 재사용한다. 빠른 반복에는 좋은데, 코드가 바뀌어도 캐시가 히트되는 경우가 가끔 있어서 의심되면 캐시를 꺼서 확인해야 한다.
 
@@ -465,7 +485,9 @@ Model Monitor는 캡처된 데이터를 베이스라인(학습 데이터의 통�
 
 인스턴스 타입은 학습과 추론을 분리해서 골라야 한다. 학습 때는 배치가 크고 메모리가 중요해서 GPU가 필요하지만, 추론 때는 배치가 1~수십 건이라 CPU로도 충분한 경우가 많다. 실무에서는 학습과 추론 모두 같은 `ml.g5.xlarge`를 쓰다가, 추론만 `ml.c6i.2xlarge`로 바꿔서 비용을 60% 줄인 사례가 흔하다.
 
-메모리 기반 모델(큰 Transformer)은 `ml.g5` 시리즈의 GPU 메모리 크기를 잘 봐야 한다. `ml.g5.xlarge`는 A10G 24GB인데, 모델이 20GB면 KV 캐시까지 들어가면 OOM 난다. 그럴 땐 `ml.g5.2xlarge` (같은 A10G 24GB지만 CPU 메모리가 더 큼)로는 해결이 안 되고, `ml.g5.12xlarge` 이상(A10G 4장, 96GB)으로 가거나 모델을 양자화해야 한다.
+메모리 기반 모델(큰 Transformer)은 `ml.g5` 시리즈의 GPU 메모리 크기를 잘 봐야 한다. `ml.g5.xlarge`는 A10G 24GB인데, 모델이 20GB면 KV 캐시까지 들어가면 OOM 난다.
+
+그럴 땐 `ml.g5.2xlarge` (같은 A10G 24GB지만 CPU 메모리가 더 큼)로는 해결이 안 되고, `ml.g5.12xlarge` 이상(A10G 4장, 96GB)으로 가거나 모델을 양자화해야 한다.
 
 Training Job에서 자주 쓰는 `ml.p3.2xlarge`는 V100 16GB인데, 최근 큰 모델에는 부족해서 `ml.p4d.24xlarge`(A100 40GB×8) 또는 `ml.p5.48xlarge`(H100 80GB×8)를 쓴다. 문제는 이 인스턴스들이 엄청나게 비싸고 (p5는 시간당 수십 달러) 쿼터 승인이 까다롭다.
 
@@ -527,21 +549,33 @@ Training Job 시작 직후 로그에 이 메시지가 뜨면 실행 역할의 S3
 
 ### `CannotPullContainerError: pull access denied`
 
-빌트인 컨테이너가 아닌 ECR의 사설 이미지를 쓸 때 자주 발생한다. SageMaker Execution Role에 `ecr:GetAuthorizationToken`, `ecr:BatchGetImage`, `ecr:GetDownloadUrlForLayer` 권한이 있어야 한다. 또 ECR 리포지터리 정책이 SageMaker 서비스에 풀 권한을 줘야 하는 경우도 있다. 같은 계정·같은 리전이면 보통 Role 권한만으로 되지만, 다른 계정의 ECR을 참조하면 리포지터리 정책 추가가 필수다.
+빌트인 컨테이너가 아닌 ECR의 사설 이미지를 쓸 때 자주 발생한다. SageMaker Execution Role에 `ecr:GetAuthorizationToken`, `ecr:BatchGetImage`, `ecr:GetDownloadUrlForLayer` 권한이 있어야 한다.
+
+또 ECR 리포지터리 정책이 SageMaker 서비스에 풀 권한을 줘야 하는 경우도 있다. 같은 계정·같은 리전이면 보통 Role 권한만으로 되지만, 다른 계정의 ECR을 참조하면 리포지터리 정책 추가가 필수다.
 
 ### Endpoint `InService` 안 되고 `Failed`로 떨어짐
 
-CloudWatch Logs `/aws/sagemaker/Endpoints/<endpoint-name>`에서 `model-server`나 `python` 로그를 본다. 가장 흔한 원인은 `inference.py`의 `model_fn`이 모델 로드 중 예외를 던지는 경우다. 큰 모델을 메모리에 못 올려서 OOM이 나거나, `model.tar.gz` 안의 파일 경로 구조가 컨테이너가 기대하는 구조와 안 맞을 때다.
+CloudWatch Logs `/aws/sagemaker/Endpoints/<endpoint-name>`에서 `model-server`나 `python` 로그를 본다. 가장 흔한 원인은 `inference.py`의 `model_fn`이 모델 로드 중 예외를 던지는 경우다.
 
-`model.tar.gz`는 컨테이너 안 `/opt/ml/model/`에 풀린다. PyTorch의 경우 `model.pth`(또는 `pytorch_model.bin`)와 `code/inference.py`가 그 경로 바로 아래 있어야 한다. tar 안에 디렉토리 한 단계가 더 들어 있으면 못 찾는다. 만들 때 `tar -czf model.tar.gz -C model_dir .` 식으로 디렉토리 안에서 묶어야 한다.
+큰 모델을 메모리에 못 올려서 OOM이 나거나, `model.tar.gz` 안의 파일 경로 구조가 컨테이너가 기대하는 구조와 안 맞을 때다.
+
+`model.tar.gz`는 컨테이너 안 `/opt/ml/model/`에 풀린다. PyTorch의 경우 `model.pth`(또는 `pytorch_model.bin`)와 `code/inference.py`가 그 경로 바로 아래 있어야 한다. tar 안에 디렉토리 한 단계가 더 들어 있으면 못 찾는다.
+
+만들 때 `tar -czf model.tar.gz -C model_dir .` 식으로 디렉토리 안에서 묶어야 한다.
 
 ### `ContainerStartupHealthCheckTimeoutInSeconds`로 시작 실패
 
-큰 LLM(7B 이상)을 엔드포인트에 올리면 모델 로드 자체가 5~10분 이상 걸린다. 기본 헬스체크 타임아웃이 짧아서 모델이 다 안 올라온 상태에서 컨테이너가 죽었다고 판단된다. `ProductionVariants` 또는 `Inference Components`의 `ContainerStartupHealthCheckTimeoutInSeconds`와 `ModelDataDownloadTimeoutInSeconds`를 1200~3600초로 늘려야 한다.
+큰 LLM(7B 이상)을 엔드포인트에 올리면 모델 로드 자체가 5~10분 이상 걸린다. 기본 헬스체크 타임아웃이 짧아서 모델이 다 안 올라온 상태에서 컨테이너가 죽었다고 판단된다.
+
+`ProductionVariants` 또는 `Inference Components`의 `ContainerStartupHealthCheckTimeoutInSeconds`와 `ModelDataDownloadTimeoutInSeconds`를 1200~3600초로 늘려야 한다.
 
 ### 추론 응답이 갑자기 502/504
 
-엔드포인트 자체는 살아 있는데 일부 요청이 게이트웨이 에러로 떨어지면 두 가지를 본다. 첫째, 요청 페이로드가 6MB를 넘는지. SageMaker Real-time 엔드포인트는 동기 요청 페이로드 한도가 6MB다. 이미지 일괄이나 긴 텍스트 일괄을 한 번에 보내면 자른다. 둘째, 추론 타임아웃이 60초를 넘는지. Real-time은 60초 제한이고, 그 이상은 Async나 큰 요청 분할로 돌려야 한다.
+엔드포인트 자체는 살아 있는데 일부 요청이 게이트웨이 에러로 떨어지면 두 가지를 본다. 첫째, 요청 페이로드가 6MB를 넘는지.
+
+SageMaker Real-time 엔드포인트는 동기 요청 페이로드 한도가 6MB다. 이미지 일괄이나 긴 텍스트 일괄을 한 번에 보내면 자른다.
+
+둘째, 추론 타임아웃이 60초를 넘는지. Real-time은 60초 제한이고, 그 이상은 Async나 큰 요청 분할로 돌려야 한다.
 
 ### Multi-Model Endpoint에서 첫 호출이 느림
 
@@ -561,10 +595,18 @@ S3에서 모델을 콜드 로드하는 시간이다. 자주 쓰는 모델이 정
 
 ### 비용이 갑자기 튀는데 원인을 모르겠음
 
-Cost Explorer에서 `Service: SageMaker`로 필터링하고, `Usage Type` 그룹핑을 켠다. `<Region>-Hosting:ml.g5.xlarge` 같은 항목이 평소보다 크면 엔드포인트가 자고 있어야 할 시간에 떠 있는 거고, `Studio-JupyterLab:ml.g5.xlarge` 같은 게 있으면 누군가 GPU 노트북을 켜놓고 퇴근한 거다. 태깅(`Project`, `Owner`)을 강제하면 누구 책임인지 추적이 쉽다.
+Cost Explorer에서 `Service: SageMaker`로 필터링하고, `Usage Type` 그룹핑을 켠다. `<Region>-Hosting:ml.g5.xlarge` 같은 항목이 평소보다 크면 엔드포인트가 자고 있어야 할 시간에 떠 있는 거고, `Studio-JupyterLab:ml.g5.xlarge` 같은 게 있으면 누군가 GPU 노트북을 켜놓고 퇴근한 거다.
+
+태깅(`Project`, `Owner`)을 강제하면 누구 책임인지 추적이 쉽다.
 
 ## 정리
 
-SageMaker는 편리한 만큼 비용이 쉽게 튀는 서비스다. 엔드포인트를 띄울 때는 트래픽 패턴과 레이턴시 요구사항을 먼저 확인해서 Real-time, Serverless, Async, Batch Transform 중 맞는 것을 골라야 한다. 모델이 여러 개라면 Multi-Model Endpoint나 Inference Components로 인스턴스를 공유하고, 학습 워크로드는 Spot 인스턴스와 Warm Pool로 비용을 줄인다. 인스턴스 타입은 학습용과 추론용을 분리해서 고르고, CPU로도 충분한지 반드시 검토한다. GPU 쿼터는 미리 신청해두고, 리전별로 별개라는 점을 잊지 말아야 한다.
+SageMaker는 편리한 만큼 비용이 쉽게 튀는 서비스다. 엔드포인트를 띄울 때는 트래픽 패턴과 레이턴시 요구사항을 먼저 확인해서 Real-time, Serverless, Async, Batch Transform 중 맞는 것을 골라야 한다.
 
-MLOps를 꾸리려면 Pipelines + Model Registry로 학습-승인-배포를 분리해야 한다. 수동 승인 게이트를 두면 자동 학습이 폭주해도 프로덕션에 잘못된 모델이 배포되는 사고를 막을 수 있다. 운영 단계에서는 Data Capture로 입출력을 S3에 남겨서 드리프트 분석에 대비한다. Studio Spaces의 유휴 커널 종료, 엔드포인트 태그 기반 정리, Savings Plan 적용은 운영 초기에 챙겨두면 매달 수백 달러 이상을 아낄 수 있는 기본기다.
+모델이 여러 개라면 Multi-Model Endpoint나 Inference Components로 인스턴스를 공유하고, 학습 워크로드는 Spot 인스턴스와 Warm Pool로 비용을 줄인다. 인스턴스 타입은 학습용과 추론용을 분리해서 고르고, CPU로도 충분한지 반드시 검토한다.
+
+GPU 쿼터는 미리 신청해두고, 리전별로 별개라는 점을 잊지 말아야 한다.
+
+MLOps를 꾸리려면 Pipelines + Model Registry로 학습-승인-배포를 분리해야 한다. 수동 승인 게이트를 두면 자동 학습이 폭주해도 프로덕션에 잘못된 모델이 배포되는 사고를 막을 수 있다.
+
+운영 단계에서는 Data Capture로 입출력을 S3에 남겨서 드리프트 분석에 대비한다. Studio Spaces의 유휴 커널 종료, 엔드포인트 태그 기반 정리, Savings Plan 적용은 운영 초기에 챙겨두면 매달 수백 달러 이상을 아낄 수 있는 기본기다.
