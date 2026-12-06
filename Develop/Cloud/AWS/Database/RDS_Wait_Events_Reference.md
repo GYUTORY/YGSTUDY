@@ -1,7 +1,7 @@
 ---
 title: RDS 대기 이벤트 참조 (MySQL·PostgreSQL 이벤트별 원인과 확인 쿼리)
 tags: [aws, rdbms, mysql, postgresql, monitoring, performance, observability]
-updated: 2026-10-05
+updated: 2026-12-06
 ---
 
 # RDS 대기 이벤트 참조 (MySQL·PostgreSQL 이벤트별 원인과 확인 쿼리)
@@ -44,7 +44,9 @@ flowchart LR
     NET --> N2["IPC:BgWorkerShutdown"]
 ```
 
-MySQL 이벤트 이름은 performance_schema 계측 이름에서 `wait/`를 뗀 것이다. PI의 `io/table/sql/handler`는 performance_schema에서 `wait/io/table/sql/handler`다. 쿼리로 찾을 때는 `wait/`를 붙여야 한다. PostgreSQL은 `wait_event_type:wait_event` 형태이고 `pg_stat_activity`의 두 컬럼을 이어 붙인 것이다.
+MySQL 이벤트 이름은 performance_schema 계측 이름에서 `wait/`를 뗀 이름이다. PI의 `io/table/sql/handler`는 performance_schema에서 `wait/io/table/sql/handler`다.
+
+쿼리로 찾을 때는 `wait/`를 붙여야 한다. PostgreSQL은 `wait_event_type:wait_event` 형태이고 `pg_stat_activity`의 두 컬럼을 이어 붙인 이름이다.
 
 분류에서 헷갈리는 자리가 둘 있다. `io/table/sql/handler`는 이름에 io가 붙지만 디스크 대기가 아니라 스토리지 엔진 호출 전체를 감싸는 이벤트다. 메모리에서 끝난 읽기도 여기 잡힌다. `IPC:*`는 프로세스 간 대기라서 DB 내부 같지만 실제 원인은 병렬 쿼리 설계나 복제 지연인 경우가 많아 Client·Network 옆에 뒀다.
 
@@ -101,7 +103,9 @@ flowchart TD
 
 ## 3. MySQL·Aurora MySQL 이벤트
 
-아래 쿼리는 performance_schema가 켜져 있고 sys 스키마가 있어야 돈다. 꺼져 있을 때의 증상과 확인법은 [RDS_Performance_Insights.md](RDS_Performance_Insights.md)에 있다. Aurora 전용 이벤트 전체 목록은 [Aurora MySQL 대기 이벤트 문서](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/AuroraMySQL.Reference.Waitevents.html)에서 찾는다.
+아래 쿼리는 performance_schema가 켜져 있고 sys 스키마가 있어야 돈다. 꺼져 있을 때의 증상과 확인법은 [RDS_Performance_Insights.md](RDS_Performance_Insights.md)에 있다.
+
+Aurora 전용 이벤트 전체 목록은 [Aurora MySQL 대기 이벤트 문서](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/AuroraMySQL.Reference.Waitevents.html)에서 찾는다.
 
 ### 3.1 io/table/sql/handler
 
@@ -126,7 +130,9 @@ ORDER BY sum_timer_wait DESC
 LIMIT 10;
 ```
 
-`rows_examined_avg`가 `rows_sent_avg`보다 자릿수로 크면 인덱스가 부족하거나 조건이 인덱스를 못 쓰는 것이다. 조치는 `EXPLAIN`으로 `type=ALL`이나 `key=NULL`을 확인하고 인덱스를 추가하거나 쿼리를 고치는 것이다. 인덱스를 늘리기 전에 `sys.schema_unused_indexes`로 안 쓰는 인덱스를 먼저 본다. 쓰기 쪽 `count_write`가 큰 테이블에 인덱스를 얹으면 쓰기 비용이 같이 늘어난다.
+`rows_examined_avg`가 `rows_sent_avg`보다 자릿수로 크면 인덱스가 부족하거나 조건이 인덱스를 못 쓰는 상태다. 조치는 `EXPLAIN`으로 `type=ALL`이나 `key=NULL`을 확인하고 인덱스를 추가하거나 쿼리를 고치는 일이다.
+
+인덱스를 늘리기 전에 `sys.schema_unused_indexes`로 안 쓰는 인덱스를 먼저 본다. 쓰기 쪽 `count_write`가 큰 테이블에 인덱스를 얹으면 쓰기 비용이 같이 늘어난다.
 
 ### 3.2 io/file/innodb/innodb_data_file
 
@@ -186,7 +192,9 @@ SHOW GLOBAL STATUS WHERE Variable_name IN
    'Innodb_buffer_pool_wait_free');
 ```
 
-`pages_free`가 0 근처에 계속 머물고 `wait_free`가 늘면 버퍼 풀 부족이다. 조치 순서는 이렇다. 스캔성 쿼리를 걷어 내서 축출 빈도를 낮추고, 동시 접속 수를 줄이고(앱 풀이나 [DB_Proxy.md](DB_Proxy.md)), 그래도 안 되면 인스턴스 메모리를 늘린다. `innodb_buffer_pool_instances`는 정적 파라미터라 재부팅이 필요하고 RDS에서 수정 가능한지는 엔진 버전마다 다르다. 올리기 전에 위 쿼리로 현재 값부터 확인한다.
+`pages_free`가 0 근처에 계속 머물고 `wait_free`가 늘면 버퍼 풀 부족이다. 조치는 스캔성 쿼리를 걷어 내서 축출 빈도를 낮추고, 동시 접속 수를 줄이고(앱 풀이나 [DB_Proxy.md](DB_Proxy.md)), 그래도 안 되면 인스턴스 메모리를 늘리는 순서다.
+
+`innodb_buffer_pool_instances`는 정적 파라미터라 재부팅이 필요하고 RDS에서 수정 가능한지는 엔진 버전마다 다르다. 올리기 전에 위 쿼리로 현재 값부터 확인한다.
 
 ### 3.4 synch/sxlock/innodb/hash_table_locks
 
@@ -202,7 +210,11 @@ SHOW ENGINE INNODB STATUS\G
 --   <n> hash searches/s, <m> non-hash searches/s
 ```
 
-SEMAPHORES 절은 대기가 일정 시간을 넘긴 래치만 보여 주므로 사고 시점에 바로 떠 봐야 한다. 지나간 뒤에는 비어 있다. `hash searches/s`가 `non-hash searches/s`보다 훨씬 작다면 AHI가 읽기를 거의 돕지 못하는데 유지 비용만 내고 있는 상태일 가능성이 크다. 그때는 `innodb_adaptive_hash_index`를 0으로 내려 본다. 이 파라미터는 동적이라 재부팅 없이 적용되지만, 읽기 위주 워크로드에서는 AHI를 끄면 오히려 느려지는 경우가 있다. 운영에 바로 적용하지 말고 리더나 스테이징에서 같은 쿼리로 먼저 비교한다.
+SEMAPHORES 절은 대기가 일정 시간을 넘긴 래치만 보여 주므로 사고 시점에 바로 떠 봐야 한다. 지나간 뒤에는 비어 있다.
+
+`hash searches/s`가 `non-hash searches/s`보다 훨씬 작다면 AHI가 읽기를 거의 돕지 못하는데 유지 비용만 내고 있는 상태일 가능성이 크다. 그때는 `innodb_adaptive_hash_index`를 0으로 내려 본다.
+
+이 파라미터는 동적이라 재부팅 없이 적용되지만, 읽기 위주 워크로드에서는 AHI를 끄면 오히려 느려지는 경우가 있다. 운영에 바로 적용하지 말고 리더나 스테이징에서 같은 쿼리로 먼저 비교한다.
 
 AHI 쪽이 아니고 버퍼 풀 해시라면 3.2, 3.3과 같은 문제다. 버퍼 미스를 줄이고 동시 쓰레드를 줄이는 것 말고는 손댈 곳이 없다.
 
@@ -249,11 +261,19 @@ SHOW GLOBAL STATUS WHERE Variable_name IN
 
 `autocommit=1`인 연결에서 나가는 단건 문장은 `Com_commit`에 안 잡힌다. 그 경우 `Com_insert` 증가분이 곧 커밋 수에 가깝다. 변경 행 수 증가분을 커밋 수로 나눴을 때 1~2에 머물면 건건이 커밋하는 패턴이다.
 
-조치는 커밋 단위를 키우는 것이다. 수집기나 배치가 행마다 커밋하고 있으면 수백 행씩 묶는다. 다행 INSERT로 바꾸면 문장 수도 같이 준다. 묶음이 너무 커지면 락 보유 시간과 undo가 늘어 다른 문제가 생기므로 묶음 크기를 단계적으로 올리며 지연을 재야 한다. `innodb_flush_log_at_trx_commit`을 내려서 해결하려는 시도는 권하지 않는다. 장애 시 커밋된 트랜잭션을 잃을 수 있고, Aurora에서 그 값을 바꾸는 조건은 파라미터 그룹 문서에서 따로 확인해야 한다.
+조치는 커밋 단위를 키우는 일이다. 수집기나 배치가 행마다 커밋하고 있으면 수백 행씩 묶는다.
+
+다행 INSERT로 바꾸면 문장 수도 같이 준다. 묶음이 너무 커지면 락 보유 시간과 undo가 늘어 다른 문제가 생기므로 묶음 크기를 단계적으로 올리며 지연을 재야 한다.
+
+`innodb_flush_log_at_trx_commit`을 내려서 해결하려는 시도는 권하지 않는다. 장애 시 커밋된 트랜잭션을 잃을 수 있고, Aurora에서 그 값을 바꾸는 조건은 파라미터 그룹 문서에서 따로 확인해야 한다.
 
 ### 3.6 wait/lock/table/sql/handler
 
-테이블 수준 락을 기다리는 이벤트다. InnoDB 행 락과는 별개다. 원인은 대개 명시적인 `LOCK TABLES`, MyISAM 테이블, `FLUSH TABLES WITH READ LOCK`이다. 실무에서 가장 자주 만나는 건 백업이다. `mysqldump`를 `--single-transaction` 없이 InnoDB 테이블에 돌리면 `--lock-tables` 동작으로 테이블을 잠그고, 그동안 쓰기가 줄을 선다.
+테이블 수준 락을 기다리는 이벤트다. InnoDB 행 락과는 별개다.
+
+원인은 대개 명시적인 `LOCK TABLES`, MyISAM 테이블, `FLUSH TABLES WITH READ LOCK`이다. 실무에서 가장 자주 만나는 건 백업이다.
+
+`mysqldump`를 `--single-transaction` 없이 InnoDB 테이블에 돌리면 `--lock-tables` 동작으로 테이블을 잠그고, 그동안 쓰기가 줄을 선다.
 
 ```sql
 -- 지금 테이블 락을 쥔 세션 (8.0 은 기본으로 계측. 5.7 은 setup_instruments 를 켜야 하고 결과가 비면 꺼진 것)
@@ -273,7 +293,11 @@ ORDER BY sum_timer_wait DESC
 LIMIT 10;
 ```
 
-`owner_thread_id`로 `performance_schema.threads`에서 `processlist_id`를 찾으면 어느 연결인지 나온다. RDS에서는 남의 연결을 `KILL`로 못 끊고 `CALL mysql.rds_kill(<thread_id>)`를 쓴다. MyISAM이 남아 있다면 InnoDB로 옮기는 것이 근본 해결이다. 메타데이터 락(`MDL_context::COND_wait_status`)과는 이벤트가 다르다. DDL 뒤에 쿼리가 줄을 서는 상황은 그쪽이고 [RDS_Performance_Insights.md](RDS_Performance_Insights.md)의 5.2에 쿼리가 있다.
+`owner_thread_id`로 `performance_schema.threads`에서 `processlist_id`를 찾으면 어느 연결인지 나온다. RDS에서는 남의 연결을 `KILL`로 못 끊고 `CALL mysql.rds_kill(<thread_id>)`를 쓴다.
+
+MyISAM이 남아 있다면 InnoDB로 옮기는 것이 근본 해결이다. 메타데이터 락(`MDL_context::COND_wait_status`)과는 이벤트가 다르다.
+
+DDL 뒤에 쿼리가 줄을 서는 상황은 그쪽이고 [RDS_Performance_Insights.md](RDS_Performance_Insights.md)의 5.2에 쿼리가 있다.
 
 ### 3.7 InnoDB 행 락 대기와 Innodb_row_lock 계열
 
@@ -316,7 +340,11 @@ WHERE p.command = 'Sleep'
 ORDER BY t.trx_started;
 ```
 
-세 가지를 알고 있어야 한다. 대기가 `innodb_lock_wait_timeout`(기본 50초)을 넘으면 에러 1205가 나는데, `innodb_rollback_on_timeout`이 꺼져 있으면 그 문장만 롤백되고 트랜잭션은 열린 채 남는다. 앱이 에러를 잡고 다음 문장을 계속 보내면 앞서 잡은 락이 풀리지 않는다. 데드락은 락 대기와 별개로 `SHOW ENGINE INNODB STATUS`의 LATEST DETECTED DEADLOCK에 마지막 한 건만 남는다. 파라미터 그룹에서 `innodb_print_all_deadlocks`를 켜면 에러 로그에 전부 남는다. 마지막으로 `KILL`이 필요하면 RDS에서는 `mysql.rds_kill`을 쓴다.
+세 가지를 알고 있어야 한다. 대기가 `innodb_lock_wait_timeout`(기본 50초)을 넘으면 에러 1205가 나는데, `innodb_rollback_on_timeout`이 꺼져 있으면 그 문장만 롤백되고 트랜잭션은 열린 채 남는다.
+
+앱이 에러를 잡고 다음 문장을 계속 보내면 앞서 잡은 락이 풀리지 않는다. 데드락은 락 대기와 별개로 `SHOW ENGINE INNODB STATUS`의 LATEST DETECTED DEADLOCK에 마지막 한 건만 남는다.
+
+파라미터 그룹에서 `innodb_print_all_deadlocks`를 켜면 에러 로그에 전부 남는다. 마지막으로 `KILL`이 필요하면 RDS에서는 `mysql.rds_kill`을 쓴다.
 
 타임아웃 뒤에 락이 남는 경로를 도식으로 정리하면 다음과 같다. `innodb_rollback_on_timeout` 값이 갈림길이다.
 
@@ -335,7 +363,7 @@ flowchart TD
 
 ## 4. PostgreSQL·Aurora PostgreSQL 이벤트
 
-PI의 PostgreSQL 이벤트는 `pg_stat_activity`의 `wait_event_type`과 `wait_event`를 그대로 옮긴 것이다. PI 없이 psql에서 같은 그림을 보려면 활성 세션을 이벤트별로 세면 된다. `wait_event`가 NULL인 활성 세션이 PI의 CPU다.
+PI의 PostgreSQL 이벤트는 `pg_stat_activity`의 `wait_event_type`과 `wait_event`를 그대로 옮긴 값이다. PI 없이 psql에서 같은 그림을 보려면 활성 세션을 이벤트별로 세면 된다. `wait_event`가 NULL인 활성 세션이 PI의 CPU다.
 
 ```sql
 SELECT coalesce(wait_event_type || ':' || wait_event, 'CPU') AS event,
@@ -358,7 +386,11 @@ ORDER BY 2 DESC;
 
 한 번의 스냅샷이라 PI의 1초 샘플링과 같지 않다. psql에서 `\watch 1`을 붙이면 1초 간격으로 반복해서 분포가 어떻게 움직이는지 볼 수 있다. `backend_type = 'client backend'` 조건을 빼면 병렬 워커까지 세어 PI의 AAS와 비슷해진다.
 
-이벤트 이름은 버전에 따라 다르다. 13부터 LWLock 이름이 CamelCase로 바뀌었다. 12 이하의 `buffer_mapping`, `lock_manager`, `WALWriteLock`이 13 이상에서 `BufferMapping`, `LockManager`, `WALWrite`다. 오래된 글에서 이름이 안 맞을 때 같은 이벤트인지 의심한다. 전체 목록은 [PostgreSQL 14 대기 이벤트 표](https://www.postgresql.org/docs/14/monitoring-stats.html#WAIT-EVENT-TABLE)에 있다.
+이벤트 이름은 버전에 따라 다르다. 13부터 LWLock 이름이 CamelCase로 바뀌었다.
+
+12 이하의 `buffer_mapping`, `lock_manager`, `WALWriteLock`이 13 이상에서 `BufferMapping`, `LockManager`, `WALWrite`다. 오래된 글에서 이름이 안 맞을 때 같은 이벤트인지 의심한다.
+
+전체 목록은 [PostgreSQL 14 대기 이벤트 표](https://www.postgresql.org/docs/14/monitoring-stats.html#WAIT-EVENT-TABLE)에 있다.
 
 ### 4.1 Lock:transactionid, Lock:tuple, Lock:relation
 
@@ -410,7 +442,13 @@ ORDER BY waiters DESC;
     <pid> | <user>  | <app>            | idle in transaction | <시간>   |     <n> | UPDATE ...
 ```
 
-`state`가 `idle in transaction`이면 마지막으로 실행한 문장이 `last_query`에 남아 있고 그 뒤로 앱이 쉬고 있다. 이 세션은 `pg_cancel_backend`로 끊기지 않는다. 취소할 실행 중 쿼리가 없기 때문이다. 연결을 끊는 `pg_terminate_backend(<pid>)`를 써야 하고, RDS에서는 같은 롤이거나 `rds_superuser` 권한이 있어야 한다. 재발을 막으려면 `idle_in_transaction_session_timeout`을 건다. 값은 서비스에서 가장 긴 정상 트랜잭션보다 길어야 한다. 짧게 잡았다가 정상 배치가 끊긴 적이 있다.
+`state`가 `idle in transaction`이면 마지막으로 실행한 문장이 `last_query`에 남아 있고 그 뒤로 앱이 쉬고 있다. 이 세션은 `pg_cancel_backend`로 끊기지 않는다.
+
+취소할 실행 중 쿼리가 없기 때문이다. 연결을 끊는 `pg_terminate_backend(<pid>)`를 써야 하고, RDS에서는 같은 롤이거나 `rds_superuser` 권한이 있어야 한다.
+
+재발을 막으려면 `idle_in_transaction_session_timeout`을 건다. 값은 서비스에서 가장 긴 정상 트랜잭션보다 길어야 한다.
+
+짧게 잡았다가 정상 배치가 끊긴 적이 있다.
 
 `Lock:relation`은 테이블 단위 락이고 원인은 DDL이다. 핵심은 대기열이다. `ALTER TABLE`이 `ACCESS EXCLUSIVE` 락을 기다리기 시작하면 그 뒤로 들어오는 단순 SELECT까지 DDL 뒤에 줄을 선다. DDL이 막힌 원인은 보통 오래 열린 읽기 트랜잭션이 `ACCESS SHARE` 락을 쥐고 있어서다.
 
@@ -444,7 +482,7 @@ DDL 세션에는 `SET lock_timeout = '3s';`를 걸고 실패하면 재시도하�
 
 ### 4.2 LWLock:BufferMapping, LWLock:LockManager, LWLock:WALWrite
 
-LWLock이 AAS 상위에 올라오면 개별 쿼리가 느린 것이 아니라 동시성이 엔진 내부 자료구조의 한계에 닿은 것이다. 쿼리를 하나씩 고쳐서는 줄지 않고, 동시에 일하는 세션 수나 세션 하나가 잡는 락의 수를 줄여야 한다.
+LWLock이 AAS 상위에 올라오면 개별 쿼리가 느려서가 아니라 동시성이 엔진 내부 자료구조의 한계에 닿아서 생긴다. 쿼리를 하나씩 고쳐서는 줄지 않고, 동시에 일하는 세션 수나 세션 하나가 잡는 락의 수를 줄여야 한다.
 
 `LWLock:BufferMapping`은 shared buffers에서 블록이 어느 슬롯에 있는지 찾는 해시 테이블의 파티션 락이다. 큰 테이블을 여러 세션이 동시에 훑어서 버퍼를 계속 갈아치울 때 오른다. 세션 수가 수백으로 늘어난 직후에도 오른다. 3.3의 MySQL `buf_pool_mutex`와 같은 계열의 현상이다. 확인은 어느 쿼리가 블록을 많이 읽는지다.
 
@@ -458,7 +496,11 @@ ORDER BY shared_blks_read DESC
 LIMIT 10;
 ```
 
-`LWLock:LockManager`(12 이하는 `lock_manager`)는 락 매니저의 공유 락 테이블을 지키는 파티션 락이다. 이 문서에서 가장 이해하기 어려운 이벤트라 구조부터 적는다. 각 백엔드는 약한 relation 락(`ACCESS SHARE`, `ROW SHARE`, `ROW EXCLUSIVE`)을 16개까지 자기 로컬 슬롯에서 처리한다. 이것이 fast-path다. 17번째 락부터는 모든 백엔드가 공유하는 락 테이블에 올려야 하고, 그 테이블은 파티션 16개의 LWLock으로 보호된다. 같은 테이블에 대해 강한 락 요청이 대기 중이어도 그 테이블의 fast-path는 막힌다.
+`LWLock:LockManager`(12 이하는 `lock_manager`)는 락 매니저의 공유 락 테이블을 지키는 파티션 락이다. 이 문서에서 가장 이해하기 어려운 이벤트라 구조부터 적는다.
+
+각 백엔드는 약한 relation 락(`ACCESS SHARE`, `ROW SHARE`, `ROW EXCLUSIVE`)을 16개까지 자기 로컬 슬롯에서 처리한다. 이것이 fast-path다.
+
+17번째 락부터는 모든 백엔드가 공유하는 락 테이블에 올려야 하고, 그 테이블은 파티션 16개의 LWLock으로 보호된다. 같은 테이블에 강한 락 요청이 대기 중이어도 그 테이블의 fast-path는 막힌다.
 
 한 쿼리가 락 17개 이상을 잡는 대표적인 경우는 파티션 테이블이다. 파티션 한 개마다 relation 락 1개와 인덱스 락이 붙는다. 파티션 키 조건이 없어 프루닝이 안 되면 파티션 수의 두 배 가까운 락을 잡는다. 이런 쿼리를 세션 수십 개가 동시에 돌리면 공유 락 테이블 파티션 락이 병목이 된다.
 
@@ -514,7 +556,9 @@ COMMIT;
  <16 이하> | <파티션·인덱스 수에 비례>
 ```
 
-`fastpath`는 16을 넘지 않고 나머지가 `slowpath`로 잡힌다. 쿼리를 `WHERE tenant = 7 AND ts > ...`로 바꾸고 같은 확인을 하면 `slowpath`가 사라지는지 본다. 바인드 파라미터를 쓰는 prepared statement는 프루닝이 실행 시점에 일어나서 실행 전에 잡히는 락 수가 달라질 수 있다. 쓰는 버전에서 앱과 같은 방식으로 호출해 직접 세는 것이 안전하다.
+`fastpath`는 16을 넘지 않고 나머지가 `slowpath`로 잡힌다. 쿼리를 `WHERE tenant = 7 AND ts > ...`로 바꾸고 같은 확인을 하면 `slowpath`가 사라지는지 본다.
+
+바인드 파라미터를 쓰는 prepared statement는 프루닝이 실행 시점에 일어나서 실행 전에 잡히는 락 수가 달라질 수 있다. 쓰는 버전에서 앱과 같은 방식으로 호출해 직접 세는 것이 안전하다.
 
 운영에서 문제의 세션을 찾는 쿼리는 이렇다.
 
@@ -540,7 +584,11 @@ SELECT wal_records, wal_fpi, wal_bytes, wal_write, wal_sync
 FROM pg_stat_wal;
 ```
 
-`wal_fpi`(full page image)가 `wal_records` 대비 크면 체크포인트 직후의 첫 수정이 페이지 전체를 WAL에 쓰는 비율이 높은 것이다. 쓰기량이 부풀어 있다는 신호이고 `wal_compression`이나 `checkpoint_timeout` 조정을 검토한다. 파라미터 그룹에서 수정 가능한지와 영향은 사용 버전 문서로 확인한다. 쓰기 자체가 많다면 불필요한 인덱스를 줄이는 것이 WAL 양을 줄이는 가장 확실한 방법이다. 같은 자리에서 Aurora PostgreSQL은 4.3의 `IO:XactSync`로 보인다.
+`wal_fpi`(full page image)가 `wal_records` 대비 크면 체크포인트 직후의 첫 수정이 페이지 전체를 WAL에 쓰는 비율이 높은 상태다. 쓰기량이 부풀어 있다는 신호이고 `wal_compression`이나 `checkpoint_timeout` 조정을 검토한다.
+
+파라미터 그룹에서 수정 가능한지와 영향은 사용 버전 문서로 확인한다. 쓰기 자체가 많다면 불필요한 인덱스를 줄이는 것이 WAL 양을 줄이는 가장 확실한 방법이다.
+
+같은 자리에서 Aurora PostgreSQL은 4.3의 `IO:XactSync`로 보인다.
 
 ### 4.3 IO:DataFileRead, IO:XactSync, IO:WALWrite
 
@@ -562,13 +610,21 @@ LIMIT 10;
 
 인덱스를 탔는데도 `read`가 크면 테이블이 부풀어 있을 수 있다. `pg_stat_user_tables`의 `n_dead_tup`을 같이 보고, 그 원인이 되는 오래된 스냅샷은 4.4에서 찾는다.
 
-`IO:XactSync`는 Aurora PostgreSQL에서 커밋이 Aurora 스토리지 계층에 반영되길 기다리는 시간이다. 3.5의 `aurora_redo_log_flush`와 같은 성격이다. 쿼리 하나하나는 빠른데 건건이 커밋하는 구조에서 오른다. 조치도 같다. 행마다 커밋하던 수집기를 수백 건 묶음 커밋으로 바꾸면 이 이벤트의 점유가 내려간다. 묶음 크기는 단계적으로 올리면서 락 보유 시간을 확인한다.
+`IO:XactSync`는 Aurora PostgreSQL에서 커밋이 Aurora 스토리지 계층에 반영되길 기다리는 시간이다. 3.5의 `aurora_redo_log_flush`와 같은 성격이다.
+
+쿼리 하나하나는 빠른데 건건이 커밋하는 구조에서 오른다. 조치도 같다.
+
+행마다 커밋하던 수집기를 수백 건 묶음 커밋으로 바꾸면 이 이벤트의 점유가 내려간다. 묶음 크기는 단계적으로 올리면서 락 보유 시간을 확인한다.
 
 `IO:WALWrite`는 일반 RDS PostgreSQL에서 WAL을 파일에 쓰는 동안의 대기다. 같은 자리에 `IO:WALSync`(fsync)도 보인다. 쓰기 지연 자체가 길어진 것이므로 CloudWatch의 `WriteLatency`, `WriteIOPS`를 먼저 본다. gp2 볼륨에서 이 둘이 같이 오르면 6.1과 같은 상황이다.
 
 ### 4.4 Client:ClientRead와 idle in transaction
 
-`Client:ClientRead`는 서버가 일을 끝내고 클라이언트의 다음 메시지를 기다리는 상태다. DB가 느린 것이 아니다. 두 가지 모양이 있다. 하나는 `state = 'active'`이면서 대량 데이터를 보내는 COPY나 큰 바인드 중인 경우다. 다른 하나는 `state = 'idle in transaction'`이다. 앱이 BEGIN 이후 외부 API를 부르거나 다른 작업을 하면서 트랜잭션을 열어 둔 상태다.
+`Client:ClientRead`는 서버가 일을 끝내고 클라이언트의 다음 메시지를 기다리는 상태다. DB가 느린 것이 아니다.
+
+두 가지 모양이 있다. 하나는 `state = 'active'`이면서 대량 데이터를 보내는 COPY나 큰 바인드 중인 경우다.
+
+다른 하나는 `state = 'idle in transaction'`이다. 앱이 BEGIN 이후 외부 API를 부르거나 다른 작업을 하면서 트랜잭션을 열어 둔 상태다.
 
 ```sql
 SELECT pid, usename, application_name, client_addr, state,
@@ -663,7 +719,7 @@ LIMIT 10;
 | 병렬 쿼리 | OLTP에서 문제 되는 이벤트 없음 | `IPC:BgWorkerShutdown`, `IPC:ParallelFinish` | 실행 계획의 Workers Launched |
 | CPU | PI가 CPU로 분류 | `wait_event`가 NULL인 활성 세션 | Max vCPU 선, 실행 계획 |
 
-표의 "앱이 트랜잭션을 열어 둔 채 쉼" 행은 엔진 차이가 가장 큰 곳이다. PostgreSQL은 쉬는 세션이 이벤트 이름까지 가지고 있어 한눈에 찾는다. MySQL에서는 쉬는 세션이 락을 쥐고 있을 때만 다른 세션의 락 대기를 통해 간접적으로 드러난다. MySQL에서 이 문제를 찾으려면 3.7의 `Sleep` 연결 쿼리를 따로 돌려야 한다.
+표의 "앱이 트랜잭션을 열어 둔 채 쉼" 행은 엔진 차이가 가장 큰 곳이다. PostgreSQL은 쉬는 세션에 이벤트 이름까지 찍혀 있어 한눈에 찾는다. MySQL에서는 쉬는 세션이 락을 쥐고 있을 때만 다른 세션의 락 대기로 간접적으로 드러난다. MySQL에서 이 문제를 찾으려면 3.7의 `Sleep` 연결 쿼리를 따로 돌려야 한다.
 
 ## 6. 장애 사례 3건
 
@@ -671,9 +727,21 @@ LIMIT 10;
 
 ### 6.1 gp2 BurstBalance 소진 후 IO 대기 급증
 
-증상은 이렇게 나타났다. 평소 문제없던 야간 배치가 어느 날부터 느려진다. PI에서 `io/file/innodb/innodb_data_file`(PostgreSQL이면 `IO:DataFileRead`, 쓰기 중심이면 `IO:WALWrite`)가 AAS를 채운다. Top SQL의 쿼리는 새로 나온 것이 아니고 실행 계획도 그대로다. 쿼리가 바뀐 적이 없는데 같은 쿼리의 IO 대기만 길어진 점이 단서다.
+증상은 이렇게 나타났다. 평소 문제없던 야간 배치가 어느 날부터 느려진다.
 
-원인은 gp2 볼륨의 크레딧 버킷이다. gp2는 용량 1GiB당 3 IOPS를 베이스라인으로 주고, 그 이상은 버스트 크레딧으로 쓴다. 버스트 상한과 버킷 크기, 소진 시간 공식은 [EBS 범용 SSD 문서](https://docs.aws.amazon.com/ebs/latest/userguide/general-purpose.html)에 있다. 문서의 공식으로 200GiB 볼륨을 계산하면 베이스라인은 600 IOPS다. 상한인 3,000 IOPS로 계속 쓰면 5,400,000 크레딧이 `5,400,000 / (3,000 - 600)`초, 즉 2,250초면 바닥난다. 크레딧이 떨어지면 IOPS가 베이스라인으로 내려가고, 같은 배치가 같은 IO를 요청해도 큐에서 기다린다. RDS는 스토리지 크기 구간에 따라 볼륨 구성이 달라질 수 있으므로 정확한 값은 [RDS_Storage.md](RDS_Storage.md)와 RDS 공식 문서로 확인한다. Aurora는 EBS 볼륨을 쓰지 않아 이 사례에 해당하지 않는다.
+PI에서 `io/file/innodb/innodb_data_file`(PostgreSQL이면 `IO:DataFileRead`, 쓰기 중심이면 `IO:WALWrite`)가 AAS를 채운다. Top SQL의 쿼리는 새로 나온 것이 아니고 실행 계획도 그대로다.
+
+쿼리가 바뀐 적이 없는데 같은 쿼리의 IO 대기만 길어진 점이 단서다.
+
+원인은 gp2 볼륨의 크레딧 버킷이다. gp2는 용량 1GiB당 3 IOPS를 베이스라인으로 주고, 그 이상은 버스트 크레딧으로 쓴다.
+
+버스트 상한과 버킷 크기, 소진 시간 공식은 [EBS 범용 SSD 문서](https://docs.aws.amazon.com/ebs/latest/userguide/general-purpose.html)에 있다. 문서의 공식으로 200GiB 볼륨을 계산하면 베이스라인은 600 IOPS다.
+
+상한인 3,000 IOPS로 계속 쓰면 5,400,000 크레딧이 `5,400,000 / (3,000 - 600)`초, 즉 2,250초면 바닥난다. 크레딧이 떨어지면 IOPS가 베이스라인으로 내려가고, 같은 배치가 같은 IO를 요청해도 큐에서 기다린다.
+
+RDS는 스토리지 크기 구간에 따라 볼륨 구성이 달라질 수 있으므로 정확한 값은 [RDS_Storage.md](RDS_Storage.md)와 RDS 공식 문서로 확인한다. Aurora는 EBS 볼륨을 쓰지 않아 이 사례에 해당하지 않는다.
+
+아래 상태도는 gp2 볼륨이 버스트 크레딧을 쓰다 소진되고 스로틀링에 들어가는 과정을 보여 준다. 스로틀링에서 빠져나오는 길은 볼륨 종류를 바꾸는 것뿐이다.
 
 ```mermaid
 stateDiagram-v2
@@ -719,11 +787,19 @@ pgbench -S -c 32 -j 4 -T 3600 <db>
 
 시간이 지나며 `BurstBalance`가 내려가고 `IO:DataFileRead`가 늘어나는지 `\watch 1`로 4장의 첫 쿼리를 반복하며 지켜본다. 그동안의 수치는 환경마다 다르다.
 
-조치는 단기와 근본으로 갈린다. 단기에는 배치 동시성을 낮춰 IO 요청을 베이스라인 안으로 맞춘다. 근본 조치는 볼륨 종류를 gp3나 Provisioned IOPS로 바꾸는 것이다. RDS 스토리지 변경은 완료까지 시간이 걸리고, 다음 변경까지 대기해야 하는 제한과 변경 중 성능 영향이 공식 문서에 적혀 있다. 장애 한가운데서 처음 시도할 일이 아니다. 같은 일이 반복되지 않게 `BurstBalance`에 CloudWatch 경보를 미리 둔다.
+조치는 단기와 근본으로 갈린다. 단기에는 배치 동시성을 낮춰 IO 요청을 베이스라인 안으로 맞춘다.
+
+근본 조치로는 볼륨 종류를 gp3나 Provisioned IOPS로 바꾼다. RDS 스토리지 변경은 완료까지 시간이 걸리고, 다음 변경까지 대기해야 하는 제한과 변경 중 성능 영향이 공식 문서에 적혀 있다.
+
+장애 한가운데서 처음 시도할 일이 아니다. 같은 일이 반복되지 않게 `BurstBalance`에 CloudWatch 경보를 미리 둔다.
 
 ### 6.2 배치가 같은 행을 갱신해 row lock 대기가 AAS를 채운 경우
 
-증상은 이렇다. 야간에 워커 여러 개가 병렬로 도는 배치가 있다. 어느 날부터 처리 시간이 늘고 간헐적으로 락 타임아웃 에러가 난다. PI의 Lock 영역이 AAS를 채우고, PostgreSQL이면 `Lock:transactionid`와 `Lock:tuple`이 번갈아 위에 보인다. Top SQL에는 인덱스가 정상인 단순 UPDATE 한 문장이 맨 위에 있다. 이 UPDATE는 쿼리 자체가 느린 것이 아니라 락을 기다리는 시간이 대부분이다.
+증상은 이렇다. 야간에 워커 여러 개가 병렬로 도는 배치가 있다.
+
+어느 날부터 처리 시간이 늘고 간헐적으로 락 타임아웃 에러가 난다. PI의 Lock 영역이 AAS를 채우고, PostgreSQL이면 `Lock:transactionid`와 `Lock:tuple`이 번갈아 위에 보인다.
+
+Top SQL에는 인덱스가 정상인 단순 UPDATE 한 문장이 맨 위에 있다. 이 UPDATE는 쿼리 자체가 느린 것이 아니라 락을 기다리는 시간이 대부분이다.
 
 원인은 모든 워커가 처리 건수를 한 행에 더하는 구조였다. 워커가 트랜잭션 안에서 건당 처리 결과를 쓰고 마지막에 집계 행을 갱신한 뒤 외부 호출을 하면, 그 호출이 끝날 때까지 행 락이 유지된다. 4.1 그림의 A가 오래 사는 형태다.
 
@@ -782,7 +858,11 @@ COMMIT;
 
 증상은 이렇다. 요청 지연이 늘어서 앱의 커넥션 풀을 키웠다. 풀을 키운 직후 지연이 줄기는커녕 오히려 늘었다. PI에서 `LWLock:LockManager`와 `LWLock:BufferMapping`이 올라오고 AAS가 Max vCPU 선을 넘어섰다. Top SQL의 개별 쿼리 실행 계획은 풀 증설 전과 같다. 쿼리 하나는 그대로인데 동시에 돌 때만 느려지는 것이 단서다.
 
-원인은 풀 증설로 동시 실행 쿼리가 늘면서 코어 수보다 훨씬 많은 세션이 같은 내부 자료구조를 두고 겨루게 된 것이다. 파티션 테이블 조회처럼 락을 많이 잡는 쿼리가 있으면 4.2의 fast-path 한도를 넘는 락이 공유 락 테이블로 몰려 `LockManager`가 먼저 올라온다. 큰 테이블을 훑는 쿼리가 섞여 있으면 `BufferMapping`이 같이 오른다. 세션이 늘어도 처리량은 코어 수가 정한다. 늘어난 세션은 줄만 길게 만든다.
+원인은 풀 증설로 동시 실행 쿼리가 늘면서 코어 수보다 훨씬 많은 세션이 같은 내부 자료구조를 두고 겨루게 됐기 때문이다. 파티션 테이블 조회처럼 락을 많이 잡는 쿼리가 있으면 4.2의 fast-path 한도를 넘는 락이 공유 락 테이블로 몰려 `LockManager`가 먼저 올라온다.
+
+큰 테이블을 훑는 쿼리가 섞여 있으면 `BufferMapping`이 같이 오른다. 세션이 늘어도 처리량은 코어 수가 정한다.
+
+늘어난 세션은 줄만 길게 만든다.
 
 재현은 4.2에서 만든 파티션 테이블 `ev`와 키 없는 조회로 한다. 세션 수만 바꿔서 두 번 돌린다.
 
@@ -799,6 +879,8 @@ pgbench -n -f scan.sql -c 128 -j 8 -T 60 <db>
 
 가르는 확인은 4.2의 `pg_locks` 쿼리다. `slowpath_locks`가 큰 세션의 쿼리가 곧 원인 쿼리이고, 풀 증설은 그 쿼리의 영향을 키운 계기일 뿐이다.
 
+아래 도식은 풀 증설이 세션 증가와 락 경합을 거쳐 다시 풀 증설로 돌아오는 악순환을 보여 준다.
+
 ```mermaid
 flowchart LR
     P["앱 풀 증설"] --> S["동시 세션 증가"]
@@ -813,7 +895,11 @@ flowchart LR
 
 그림의 루프가 이 사례를 악화시킨다. 지연이 늘면 풀을 더 키우고 싶어지지만, 그럴수록 경합이 커진다.
 
-조치는 순서가 있다. 풀을 증설 전 크기로 되돌린다. 키 없는 파티션 조회에 파티션 키 조건을 넣고 쓰지 않는 인덱스를 정리해서 쿼리 하나가 잡는 락 수를 줄인다. 앱 쪽 연결 수가 구조적으로 많다면 [DB_Proxy.md](DB_Proxy.md)의 RDS Proxy 같은 연결 풀링으로 DB가 보는 세션 수를 줄인다. 프록시는 세션 상태를 쓰는 쿼리에서 연결이 고정(pinning)돼 효과가 줄어드는 경우가 있어, 도입 후 실제 DB 쪽 연결 수가 줄었는지 확인해야 한다.
+조치는 순서가 있다. 풀을 증설 전 크기로 되돌린다.
+
+키 없는 파티션 조회에 파티션 키 조건을 넣고 쓰지 않는 인덱스를 정리해서 쿼리 하나가 잡는 락 수를 줄인다.
+
+앱 쪽 연결 수가 구조적으로 많다면 [DB_Proxy.md](DB_Proxy.md)의 RDS Proxy 같은 연결 풀링으로 DB가 보는 세션 수를 줄인다. 프록시는 세션 상태를 쓰는 쿼리에서 연결이 고정(pinning)돼 효과가 줄어드는 경우가 있어, 도입 후 실제 DB 쪽 연결 수가 줄었는지 확인해야 한다.
 
 ## 7. 근거 문서
 
