@@ -1,12 +1,14 @@
 ---
 title: Jakarta 전환 도구와 이진 의존성 처리
 tags: [java, spring, devops]
-updated: 2026-10-03
+updated: 2026-12-07
 ---
 
 # Jakarta 전환 도구와 이진 의존성 처리
 
-Boot 3.x 로 올릴 때 우리 소스의 `import javax.*` 는 한 시간이면 끝난다. 시간이 들어가는 쪽은 소스 바깥이다. 의존성 jar 안에 박힌 `javax/servlet/Filter` 참조, 문자열로만 존재하는 클래스 이름, 파일명 자체가 `javax.` 로 시작하는 `META-INF/services` 항목은 IDE 치환과 컴파일러 어느 쪽도 잡아 주지 않는다. 이 문서는 그런 자리를 찾아내는 방법과 도구별로 어디까지 고쳐 주는지를 정리한다. 패키지 치환 자체와 JDK 소속 `javax.*` 를 건드리지 않는 기준은 [Spring Boot 2.x → 3.x 마이그레이션 심화](Spring_Boot_Migration_2_to_3.md) 에 있고, 여기서는 반복하지 않는다.
+Boot 3.x 로 올릴 때 우리 소스의 `import javax.*` 는 한 시간이면 끝난다. 시간이 들어가는 쪽은 소스 바깥이다. 의존성 jar 안에 박힌 `javax/servlet/Filter` 참조, 문자열로만 존재하는 클래스 이름, 파일명 자체가 `javax.` 로 시작하는 `META-INF/services` 항목은 IDE 치환과 컴파일러 어느 쪽도 잡아 주지 않는다.
+
+이 문서는 그런 자리를 찾아내는 방법과 도구별로 어디까지 고쳐 주는지를 정리한다. 패키지 치환 자체와 JDK 소속 `javax.*` 를 건드리지 않는 기준은 [Spring Boot 2.x → 3.x 마이그레이션 심화](Spring_Boot_Migration_2_to_3.md) 에 있고, 여기서는 반복하지 않는다.
 
 아래 출력은 Boot 2.7.18 + Maven 3.6.3 + JDK 17 로 만든 작은 프로젝트(starter-web, data-jpa, validation, springfox 3.0.0)에서 실제로 돌려 얻은 것이다. Gradle 은 같은 개념의 명령만 적었고 출력은 Maven 쪽 기준이다.
 
@@ -53,7 +55,9 @@ Boot 2.7.18 프로젝트에서 이 명령을 돌리면 의존성이 하나도 �
 [INFO] BUILD SUCCESS
 ```
 
-`-Dincludes` 는 groupId 와 artifactId 로 거르기 때문이다. Boot 2.7 에서 `javax.servlet` 패키지는 `org.apache.tomcat.embed:tomcat-embed-core:9.0.83` 안에 들어 있고, JPA·Validation·Transaction·Annotation API 는 groupId 가 `javax.*` 가 아니라 `jakarta.*` 인 artifact 로 들어온다.
+`-Dincludes` 는 groupId 와 artifactId 로 거르기 때문이다.
+
+Boot 2.7 에서 `javax.servlet` 패키지는 `org.apache.tomcat.embed:tomcat-embed-core:9.0.83` 안에 들어 있고, JPA·Validation·Transaction·Annotation API 는 groupId 가 `javax.*` 가 아니라 `jakarta.*` 인 artifact 로 들어온다.
 
 ```text
 +- org.springframework.boot:spring-boot-starter-data-jpa:jar:2.7.18:compile
@@ -110,7 +114,9 @@ jdeps --multi-release 17 -verbose:package -cp '*' springfox-bean-validators-3.0.
 2 springfox-schema-3.0.0.jar
 ```
 
-Spring 자체 jar 는 Boot 3 로 올리면 6.x 로 바뀌니 무시한다. 남는 것은 BOM 이 관리하지 않는 `springfox-*` 이고, 이쪽이 처리 대상이다. jar 를 `grep -c "javax/servlet" x.jar` 로 직접 grep 하면 0 이 나온다. 클래스 파일이 deflate 로 압축되어 있어 문자열이 그대로 보이지 않기 때문이다. `jar tf` 로 엔트리 이름을 보거나 풀어서 grep 해야 한다.
+Spring 자체 jar 는 Boot 3 로 올리면 6.x 로 바뀌니 무시한다. 남는 것은 BOM 이 관리하지 않는 `springfox-*` 이고, 이쪽이 처리 대상이다.
+
+jar 를 `grep -c "javax/servlet" x.jar` 로 직접 grep 하면 0 이 나온다. 클래스 파일이 deflate 로 압축되어 있어 문자열이 그대로 보이지 않기 때문이다. `jar tf` 로 엔트리 이름을 보거나 풀어서 grep 해야 한다.
 
 세 탐지 방법이 각각 무엇을 보고 무엇을 놓치는지 나란히 놓으면 이렇다. 오른쪽 점선 노드가 그 방법으로는 안 잡히는 대상이다.
 
@@ -133,9 +139,13 @@ jar tf some-lib-all.jar | grep -E '^javax/' | head
 jar tf some-lib-all.jar | grep -E 'javax/' | grep -vE '^javax/' | head
 ```
 
-두 번째 줄이 relocation 된 경우를 잡는다. shade 가 패키지를 `com.acme.shaded.javax.servlet` 로 옮겨 놨으면 첫 줄 패턴(`^javax/`)에는 안 걸리고 두 번째 줄에서 걸린다. 서버에 올라간 fat jar(Spring Boot 실행 jar)는 `BOOT-INF/lib/` 아래에 jar 가 중첩되어 있으므로 먼저 풀어서 위 루프를 돌린다.
+두 번째 줄이 relocation 된 경우를 잡는다. shade 가 패키지를 `com.acme.shaded.javax.servlet` 로 옮겨 놨으면 첫 줄 패턴(`^javax/`)에는 안 걸리고 두 번째 줄에서 걸린다.
 
-`javax.annotation` 이름이 들어 있다고 전부 Jakarta 대상은 아니다. `com.google.code.findbugs:jsr305` 의 `javax.annotation.Nonnull`, `javax.annotation.Nullable` 은 Jakarta Annotation 과 별개라 대응 패키지가 없다. `javax.annotation.PostConstruct`, `Resource`, `Generated` 가 Jakarta 로 넘어가는 쪽이다. 패턴을 `javax/annotation/` 로 넓게 잡으면 jsr305 가 오탐으로 나온다.
+서버에 올라간 fat jar(Spring Boot 실행 jar)는 `BOOT-INF/lib/` 아래에 jar 가 중첩되어 있으므로 먼저 풀어서 위 루프를 돌린다.
+
+`javax.annotation` 이름이 들어 있다고 전부 Jakarta 대상은 아니다. `com.google.code.findbugs:jsr305` 의 `javax.annotation.Nonnull`, `javax.annotation.Nullable` 은 Jakarta Annotation 과 별개라 대응 패키지가 없다.
+
+`javax.annotation.PostConstruct`, `Resource`, `Generated` 가 Jakarta 로 넘어가는 쪽이다. 패턴을 `javax/annotation/` 로 넓게 잡으면 jsr305 가 오탐으로 나온다.
 
 ---
 
@@ -192,7 +202,9 @@ dependencies {
 [WARNING]                                         org.openrewrite.java.ChangePackage
 ```
 
-맨 안쪽 줄(`ChangePackage`)이 실제 편집을 하는 레시피이고, 바깥은 그것을 호출한 묶음이다. `UpgradeSpringBoot_3_5` 를 지정했는데 3_4, 3_3 ... 3_0 이 줄줄이 보이는 것은 정상이다. 3.5 레시피가 3.4 를 부르고, 3.4 가 3.3 을 부르는 식으로 3.0 까지 내려간다. 2.7 에서 3.5 로 한 번에 올리면 Jakarta 치환은 3_0 단계 레시피에서 일어난다.
+맨 안쪽 줄(`ChangePackage`)이 실제 편집을 하는 레시피이고, 바깥은 그것을 호출한 묶음이다. `UpgradeSpringBoot_3_5` 를 지정했는데 3_4, 3_3 ... 3_0 이 줄줄이 보이는 것은 정상이다.
+
+3.5 레시피가 3.4 를 부르고, 3.4 가 3.3 을 부르는 식으로 3.0 까지 내려간다. 2.7 에서 3.5 로 한 번에 올리면 Jakarta 치환은 3_0 단계 레시피에서 일어난다.
 
 위 로그의 들여쓰기를 호출 관계로 펴면 아래와 같다. 위에서 아래로 따라 내려가면 어느 레시피가 어느 레시피를 부르는지, 실제 편집이 어디서 일어나는지 보인다.
 
@@ -231,7 +243,11 @@ patch 파일의 hunk 헤더 끝에도 레시피 이름이 붙는다(`@@ ... org.
 -    <dependency><groupId>io.springfox</groupId><artifactId>springfox-boot-starter</artifactId><version>3.0.0</version></dependency>
 ```
 
-세 가지가 눈에 띈다. springfox 는 springdoc 으로 교체됐다. 다만 springfox 어노테이션(`@Api`, `@ApiOperation`)을 쓰던 컨트롤러는 springdoc 의 `@Tag`, `@Operation` 으로 바뀌지 않는다. 의존성만 바뀌므로 컴파일 에러로 드러나고, 그 뒤는 수작업이다. `jakarta.servlet-api` 는 소스가 `jakarta.servlet` 을 직접 import 하게 되어 추가된 것이다. Boot 3 의 `starter-web` 은 Tomcat 10.1 을 통해 같은 API 를 이미 주고 있으므로 이 의존성이 정말 필요한지는 따로 확인한다.
+세 가지가 눈에 띈다. springfox 는 springdoc 으로 교체됐다.
+
+다만 springfox 어노테이션(`@Api`, `@ApiOperation`)을 쓰던 컨트롤러는 springdoc 의 `@Tag`, `@Operation` 으로 바뀌지 않는다. 의존성만 바뀌므로 컴파일 에러로 드러나고, 그 뒤는 수작업이다.
+
+`jakarta.servlet-api` 는 소스가 `jakarta.servlet` 을 직접 import 하게 되어 추가됐다. Boot 3 의 `starter-web` 은 Tomcat 10.1 이 같은 API 를 이미 주고 있으므로 이 의존성이 정말 필요한지는 따로 확인한다.
 
 ### 파일별로 바뀐 것과 안 바뀐 것
 
@@ -246,7 +262,9 @@ patch 파일의 hunk 헤더 끝에도 레시피 이름이 붙는다(`@@ ... org.
 | `Strings.java` | `Class.forName("javax.persistence.Entity")`, pointcut 문자열 `"execution(* javax.servlet.http.HttpServletRequest.*(..))"` | **변경 대상 목록에 없음** |
 | `app.yml` | `filter: javax.servlet.Filter` | **변경 대상 목록에 없음** |
 
-자바 문자열 리터럴 안의 `javax` 는 레시피가 건드리지 않는다. 문자열이 클래스 이름인지, 그냥 로그 메시지인지 AST 로는 구분할 수 없기 때문이다. 기존 문서에서 `"javax\.` 를 grep 하라고 한 이유가 이것이다. 파일 이름이 `application.yml` 이 아닌 임의 이름의 yml 도 대상에서 빠졌다. Spring 설정 파일로 인식되는 이름만 속성 키 변경 레시피가 본다.
+자바 문자열 리터럴 안의 `javax` 는 레시피가 건드리지 않는다. 문자열이 클래스 이름인지, 그냥 로그 메시지인지 AST 로는 구분할 수 없기 때문이다. 기존 문서에서 `"javax\.` 를 grep 하라고 한 이유가 이것이다.
+
+파일 이름이 `application.yml` 이 아닌 임의 이름의 yml 도 대상에서 빠졌다. Spring 설정 파일로 인식되는 이름만 속성 키 변경 레시피가 본다.
 
 한 가지 더, `persistence.xml` 변환 결과에 원본에 없던 줄이 들어 있었다.
 
@@ -254,7 +272,7 @@ patch 파일의 hunk 헤더 끝에도 레시피 이름이 붙는다(`@@ ... org.
 +    <shared-cache-mode>NONE</shared-cache-mode>
 ```
 
-왜 들어갔는지는 확인하지 못했다. `NONE` 은 JPA 스펙상 엔티티를 2차 캐시에 올리지 않는 값이라, 2차 캐시를 쓰던 서비스에서는 이 줄 하나로 캐시가 꺼진다. 의도를 확인해서 유지할지 지울지 정한다. 패치를 읽을 때는 삭제와 치환보다 추가된 줄을 더 신경 써서 본다. 삭제와 치환은 눈에 잘 들어오지만 추가는 놓치기 쉽다. 삭제와 치환은 눈에 잘 들어오지만 추가는 놓치기 쉽다.
+왜 들어갔는지는 확인하지 못했다. `NONE` 은 JPA 스펙상 엔티티를 2차 캐시에 올리지 않는 값이라, 2차 캐시를 쓰던 서비스에서는 이 줄 하나로 캐시가 꺼진다. 의도를 확인해서 유지할지 지울지 정한다. 패치를 읽을 때는 삭제와 치환보다 추가된 줄을 더 신경 써서 본다. 삭제와 치환은 눈에 잘 들어오지만 추가는 놓치기 쉽다.
 
 ### 어느 레이어를 어느 도구가 잡는가
 
@@ -291,7 +309,9 @@ flowchart LR
 
 ## Eclipse Transformer 로 jar 를 직접 변환한다
 
-Jakarta 대응 버전도 대체 라이브러리도 없는 사내 jar, 또는 유지보수가 끝난 오픈소스 jar 는 바이트코드째로 바꿔야 한다. Eclipse Transformer CLI 를 쓴다. Maven Central 의 `org.eclipse.transformer:org.eclipse.transformer.cli:1.0.0:distribution` jar 에 의존 라이브러리가 들어 있어 내려받은 jar 하나로 실행된다.
+Jakarta 대응 버전도 대체 라이브러리도 없는 사내 jar, 또는 유지보수가 끝난 오픈소스 jar 는 바이트코드째로 바꿔야 한다. Eclipse Transformer CLI 를 쓴다.
+
+Maven Central 의 `org.eclipse.transformer:org.eclipse.transformer.cli:1.0.0:distribution` jar 에 의존 라이브러리가 들어 있어 내려받은 jar 하나로 실행된다.
 
 ```bash
 java -jar org.eclipse.transformer.cli-1.0.0.jar legacy-lib.jar legacy-lib-jakarta.jar
@@ -329,7 +349,11 @@ java.lang.ClassNotFoundException: javax.servlet.Filter
 
 클래스 참조는 전부 바뀌었는데 이 한 줄만 `javax` 로 남는다. 변환 통계에는 아무 흔적이 없다.
 
-서비스 로더는 조용히 깨져서 더 곤란하다. javax 용 services 파일이 든 jar 를 변환 없이 Jakarta API 와 같이 올리면 `ServiceLoader.load(jakarta.servlet.ServletContainerInitializer.class)` 는 에러 없이 0 건을 돌려준다(`loaded=0`). 인터페이스 이름으로 파일을 찾기 때문에 파일명이 `javax.` 로 남아 있으면 존재 자체가 무시된다. 변환하면 파일명이 바뀌어 `loaded=1` 이 된다. 다만 services 파일 **안에** 적힌 구현 클래스 이름은 내용 변환 대상이 아니다. 이번 테스트의 구현 클래스는 `demo.Init` 이라 문제가 없었지만, 구현 클래스가 `javax.*` 패키지에 있는 jar 라면 파일 안의 이름을 따로 확인해야 한다.
+서비스 로더는 조용히 깨져서 더 곤란하다. javax 용 services 파일이 든 jar 를 변환 없이 Jakarta API 와 같이 올리면 `ServiceLoader.load(jakarta.servlet.ServletContainerInitializer.class)` 는 에러 없이 0 건을 돌려준다(`loaded=0`).
+
+인터페이스 이름으로 파일을 찾기 때문에 파일명이 `javax.` 로 남아 있으면 존재 자체가 무시된다. 변환하면 파일명이 바뀌어 `loaded=1` 이 된다.
+
+다만 services 파일 **안에** 적힌 구현 클래스 이름은 내용 변환 대상이 아니다. 이번 테스트의 구현 클래스는 `demo.Init` 이라 문제가 없었지만, 구현 클래스가 `javax.*` 패키지에 있는 jar 라면 파일 안의 이름을 따로 확인해야 한다.
 
 변환 전과 후에 서비스 로더가 파일을 찾는 순서를 비교하면 왜 에러 없이 0 건이 나오는지 보인다. 핵심은 로더가 파일명을 인터페이스 이름으로 조립해서 찾는다는 점이다.
 
@@ -381,9 +405,13 @@ Exception in thread "main" java.lang.NoSuchMethodError: 'java.lang.String jakart
 	at legacy.PathUtil.real(PathUtil.java:4)
 ```
 
-패키지가 맞아도 메서드가 없으면 링크 시점에 실패한다. Boot 3.0~3.5 는 Tomcat 10.1 이라 Servlet 6.0 이 걸린다. Transformer 로 변환한 jar 는 변환 직후 컴파일도 통과하고 기동도 하다가, 해당 코드 경로가 처음 실행되는 요청에서야 터진다. 변환한 jar 는 원본 jar 의 Servlet API 호출을 `javap -c` 나 `jdeps` 로 훑어 6.0 에서 제거된 메서드를 쓰는지 확인해야 한다.
+패키지가 맞아도 메서드가 없으면 링크 시점에 실패한다.
+
+Boot 3.0~3.5 는 Tomcat 10.1 이라 Servlet 6.0 이 걸린다. Transformer 로 변환한 jar 는 변환 직후 컴파일도 통과하고 기동도 하다가, 해당 코드 경로가 처음 실행되는 요청에서야 터진다. 변환한 jar 는 원본 jar 의 Servlet API 호출을 `javap -c` 나 `jdeps` 로 훑어 6.0 에서 제거된 메서드를 쓰는지 확인해야 한다.
 
 ### 변환 여부 판단
+
+아래 도식은 변환하기 전에 서명, 문자열 연결, Servlet 6 제거 메서드를 순서대로 확인하는 판단 흐름을 보여준다. 어느 단계에서든 걸리면 변환본을 쓰지 않고 소스 쪽으로 간다.
 
 ```mermaid
 flowchart TD
@@ -444,7 +472,9 @@ implementation 'org.ehcache:ehcache::jakarta'
 implementation 'com.querydsl:querydsl-jpa:5.0.0:jakarta'
 ```
 
-`ehcache-3.10.8.jar` 와 `-jakarta.jar` 를 `jdeps` 로 비교하면 차이는 JAXB 하나다. 기본 jar 는 `javax.xml.bind` 를 참조하고 jakarta 판은 `jakarta.xml.bind` 를 참조한다. 설정 XML 을 읽는 쪽이 이 JAXB 라서, Boot 3 에서 기본 jar 를 쓰면 이 부분이 남는다. 두 jar 모두 `javax.cache`(JCache, JSR-107)는 그대로 참조한다. JCache API 는 Jakarta EE 로 이관된 스펙이 아니라 `javax.cache` 가 정상이고, 위 탐지 루프에서 이 패키지는 대상이 아니다.
+`ehcache-3.10.8.jar` 와 `-jakarta.jar` 를 `jdeps` 로 비교하면 차이는 JAXB 하나다. 기본 jar 는 `javax.xml.bind` 를 참조하고 jakarta 판은 `jakarta.xml.bind` 를 참조한다. 설정 XML 을 읽는 쪽이 이 JAXB 라서, Boot 3 에서 기본 jar 를 쓰면 이 부분이 남는다.
+
+두 jar 모두 `javax.cache`(JCache, JSR-107)는 그대로 참조한다. JCache API 는 Jakarta EE 로 이관된 스펙이 아니라 `javax.cache` 가 정상이고, 위 탐지 루프에서 이 패키지는 대상이 아니다.
 
 Quartz 2.3.2 의 pom 에는 OSGi `Import-Package` 로 `javax.servlet`, `javax.mail` 이 optional 로 적혀 있다. Boot 3.x BOM 이 2.5.0 을 관리하므로 `<version>` 을 고정해 둔 곳이 없다면 BOM 에 맡긴다. 고정해 둔 곳이 있으면 그 줄부터 지운다.
 
@@ -526,4 +556,6 @@ find BOOT-INF/lib -name '*.jar' -exec sh -c 'jar tf "$1" | grep -q "^META-INF/se
 
 `BOOT-INF/lib` 에서 나오는 jar 가 있으면 Boot 3 에서 로드는 되지만 javax 클래스를 들고 있는 것이니 위 표의 어느 부류인지 가려 낸다. `javax.annotation` 은 `jsr305` 오탐이 있어 앞 루프에서 뺐다.
 
-서비스 파일 훑기까지 끝났는데 기동 실패가 남는다면 이 문서 밖의 문제다. Hibernate 6 쿼리 변경, Spring Security 6 설정 변경 쪽을 먼저 의심하고, 메시지에 `javax` 가 안 보이는데 `jakarta` 만 보이는 `NoSuchMethodError` 는 API 버전 불일치다. Servlet API jar 를 두 벌 (`jakarta.servlet-api` 5.x 와 6.x) 끌고 오는 의존성이 있는지 `dependency:tree -Dincludes=jakarta.servlet` 로 확인한다.
+서비스 파일 훑기까지 끝났는데 기동 실패가 남는다면 이 문서 밖의 문제다. Hibernate 6 쿼리 변경, Spring Security 6 설정 변경 쪽을 먼저 의심하고, 메시지에 `javax` 가 안 보이는데 `jakarta` 만 보이는 `NoSuchMethodError` 는 API 버전 불일치다.
+
+Servlet API jar 를 두 벌 (`jakarta.servlet-api` 5.x 와 6.x) 끌고 오는 의존성이 있는지 `dependency:tree -Dincludes=jakarta.servlet` 로 확인한다.
