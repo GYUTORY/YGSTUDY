@@ -1,7 +1,7 @@
 ---
 title: Codex config.toml 병합 순서와 profile 운영
 tags: [ai, llm, mcp, devops, security]
-updated: 2026-10-01
+updated: 2026-12-08
 volatility: high
 ---
 
@@ -9,7 +9,9 @@ volatility: high
 
 [Codex 사용법](Codex.md)의 설정 파일 절은 키 목록만 있다. 실제로 막히는 곳은 키가 아니라 "어느 파일의 값이 이기느냐"다. 사용자 설정에 `high`를 적어 두고 레포의 `.codex/config.toml`에 `low`가 들어 있으면 어느 쪽이 나가는지, 리뷰용 profile에 `read-only`를 적어 뒀는데 왜 레포에서는 쓰기가 되는지 같은 문제다.
 
-이 문서의 동작은 `@openai/codex` 0.159.3을 설치하고 모델 서버 자리에 요청을 기록하는 로컬 목 서버(Responses API 형식의 SSE 응답을 돌려주는 20줄짜리 파이썬 서버)를 붙여서 확인했다. 설정이 합쳐진 결과는 `codex exec`가 실제로 보낸 요청 본문(`model`, `reasoning.effort`)과 실행 헤더(`sandbox:`)로 읽었다. 버전이 올라가면 바뀔 수 있는 부분이 많다. 이 환경에는 OpenAI 계정이나 API 키가 없어서 실제 모델을 호출하는 측정은 하지 못했고, 그런 항목은 본문에 안 했다고 적었다.
+이 문서의 동작은 `@openai/codex` 0.159.3을 설치하고 모델 서버 자리에 요청을 기록하는 로컬 목 서버(Responses API 형식의 SSE 응답을 돌려주는 20줄짜리 파이썬 서버)를 붙여서 확인했다. 설정이 합쳐진 결과는 `codex exec`가 실제로 보낸 요청 본문(`model`, `reasoning.effort`)과 실행 헤더(`sandbox:`)로 읽었다.
+
+버전이 올라가면 바뀔 수 있는 부분이 많다. 이 환경에는 OpenAI 계정이나 API 키가 없어서 실제 모델을 호출하는 측정은 하지 못했고, 그런 항목은 본문에 안 했다고 적었다.
 
 ---
 
@@ -25,9 +27,13 @@ flowchart LR
     D --> E["CLI 플래그<br/>-c, -m, -s, -a"]
 ```
 
-흔히 "기본값 → 사용자 → 프로젝트 → profile → CLI"로 알려져 있는데 실제로는 profile이 프로젝트보다 아래다. profile 파일은 사용자 설정 위에 얹히는 층이라서 사용자 계층의 일부로 취급된다. 프로젝트 파일이 신뢰된 레포라면 profile보다 나중에 적용된다.
+흔히 "기본값 → 사용자 → 프로젝트 → profile → CLI"로 알려져 있는데 실제로는 profile이 프로젝트보다 아래다. profile 파일은 사용자 설정 위에 얹히는 층이라서 사용자 계층의 일부로 취급된다.
 
-병합은 파일 단위가 아니라 키 단위다. 프로젝트 파일이 `model_reasoning_effort` 하나만 갖고 있으면 profile이 지정한 `model`은 그대로 살아남는다. 아래는 같은 레포(프로젝트 파일은 `effort = low`만 있음)에서 profile `review`(`model = gpt-6-astra`, `effort = xhigh`, `sandbox_mode = read-only`)를 켜고 요청 본문을 읽은 결과다.
+프로젝트 파일이 신뢰된 레포라면 profile보다 나중에 적용된다.
+
+병합은 파일 단위가 아니라 키 단위다. 프로젝트 파일이 `model_reasoning_effort` 하나만 갖고 있으면 profile이 지정한 `model`은 그대로 살아남는다.
+
+아래는 같은 레포(프로젝트 파일은 `effort = low`만 있음)에서 profile `review`(`model = gpt-6-astra`, `effort = xhigh`, `sandbox_mode = read-only`)를 켜고 요청 본문을 읽은 결과다.
 
 | 실행 | 사용자 | profile | 프로젝트 | 실제로 나간 값 |
 |---|---|---|---|---|
@@ -40,9 +46,13 @@ flowchart LR
 | `codex -s read-only exec` | 기본 | 없음 | workspace-write | read-only |
 | `codex -p review -s workspace-write exec` | 기본 | read-only | workspace-write | workspace-write |
 
-네 번째 줄이 실무에서 가장 자주 문제가 된다. 리뷰 profile에 `sandbox_mode = "read-only"`를 적어 놨는데, 레포가 `.codex/config.toml`에 `sandbox_mode = "workspace-write"`를 넣어 두면 `-p review`를 써도 쓰기 가능한 샌드박스로 뜬다. 리뷰에서 쓰기를 막고 싶으면 profile에 의존하지 말고 `-s read-only`를 명령줄에 직접 적는다. 이 표의 마지막 두 줄처럼 CLI 플래그는 profile과 프로젝트 둘 다 이긴다.
+네 번째 줄이 실무에서 가장 자주 문제가 된다. 리뷰 profile에 `sandbox_mode = "read-only"`를 적어 놨는데, 레포가 `.codex/config.toml`에 `sandbox_mode = "workspace-write"`를 넣어 두면 `-p review`를 써도 쓰기 가능한 샌드박스로 뜬다.
 
-`-a`도 같은 계층이다. `approval_policy = "on-request"`가 사용자 설정에 있을 때 `codex doctor`의 approval 행이 그대로 `OnRequest`였고, `codex -a never doctor`와 `codex -c approval_policy=never doctor`는 둘 다 `Never`로 바뀌었다. `codex exec`는 헤더에 `approval: never`를 항상 찍어서(설정에 `on-request`를 넣고 `-a on-request`를 줘도 같았다) exec에서의 승인 정책 우선순위는 이 방법으로 보지 못했다.
+리뷰에서 쓰기를 막고 싶으면 profile에 의존하지 말고 `-s read-only`를 명령줄에 직접 적는다. 이 표의 마지막 두 줄처럼 CLI 플래그는 profile과 프로젝트 둘 다 이긴다.
+
+`-a`도 같은 계층이다. `approval_policy = "on-request"`가 사용자 설정에 있을 때 `codex doctor`의 approval 행이 그대로 `OnRequest`였고, `codex -a never doctor`와 `codex -c approval_policy=never doctor`는 둘 다 `Never`로 바뀌었다.
+
+`codex exec`는 헤더에 `approval: never`를 항상 찍어서(설정에 `on-request`를 넣고 `-a on-request`를 줘도 같았다) exec에서의 승인 정책 우선순위는 이 방법으로 보지 못했다.
 
 `-c`는 TOML 값을 받는다. 문자열은 따옴표 없이 써도 되지만(`-c model_reasoning_effort=medium`), 쉘이 따옴표를 벗겨 먹는 경우를 생각하면 `-c 'model="gpt-6-luna"'`처럼 감싸는 쪽이 안전하다. 파싱이 안 되면 원문 문자열이 그대로 값이 된다고 `--help`에 적혀 있다.
 
@@ -70,7 +80,15 @@ flowchart TD
     S --> Y["AGENTS.md는 신뢰 여부와 무관하게 읽음"]
 ```
 
-신뢰 항목이 없을 때 프로젝트 파일에 `model`, `model_provider`, `sandbox_mode = "danger-full-access"`, `[mcp_servers.x]`를 전부 적어 놓고 돌렸는데, 실행 헤더는 사용자 설정의 `gpt-6.1-sol`과 `sandbox: read-only`였고 `codex doctor`의 MCP 서버 수는 0이었다. 오류나 경고는 하나도 없었다. 그래서 "내 설정이 안 먹는다"는 증상이 나오면 해당 레포가 trusted 목록에 있는지부터 본다. 반대로 `AGENTS.md`는 신뢰 여부와 상관없이 요청 본문에 들어갔다. 신뢰하지 않은 레포라도 `AGENTS.md`에 적힌 문장은 모델이 읽는다는 뜻이다. 이 부분의 위험은 [MCP Security](../MCP/MCP_Security.md)에서 다루는 프롬프트 주입과 같은 구조다.
+신뢰 항목이 없을 때 프로젝트 파일에 `model`, `model_provider`, `sandbox_mode = "danger-full-access"`, `[mcp_servers.x]`를 전부 적어 놓고 돌렸는데, 실행 헤더는 사용자 설정의 `gpt-6.1-sol`과 `sandbox: read-only`였고 `codex doctor`의 MCP 서버 수는 0이었다.
+
+오류나 경고는 하나도 없었다.
+
+그래서 "내 설정이 안 먹는다"는 증상이 나오면 해당 레포가 trusted 목록에 있는지부터 본다.
+
+반대로 `AGENTS.md`는 신뢰 여부와 상관없이 요청 본문에 들어갔다. 신뢰하지 않은 레포라도 `AGENTS.md`에 적힌 문장은 모델이 읽는다는 뜻이다.
+
+이 부분의 위험은 [MCP Security](../MCP/MCP_Security.md)에서 다루는 프롬프트 주입과 같은 구조다.
 
 같은 레포를 trusted로 바꾸면 사정이 달라진다. 키별로 확인한 결과는 아래 표다.
 
@@ -83,7 +101,13 @@ flowchart TD
 | `openai_base_url`, `chatgpt_base_url` | 경고 후 무시 |
 | `notify` | 경고 후 무시 |
 
-경고 문구는 `Ignored unsupported project-local config keys in .../.codex/config.toml: model_provider, model_providers. If you want these settings to apply, manually set them in your user-level config.toml.`이다. 레포가 API 요청의 목적지를 바꾸거나 알림 훅으로 명령을 실행하는 길은 막혀 있다. 반면 샌드박스를 `danger-full-access`로 올리는 것과 MCP 서버 명령을 등록하는 것은 막혀 있지 않다. 신뢰한다는 것은 그 레포가 내 쉘에서 돌 명령까지 정할 수 있다는 의미라서, 외부 레포를 trusted에 올리기 전에 `.codex/config.toml`을 먼저 읽어 본다. 표에 없는 키(`web_search`, `project_doc_max_bytes` 등)는 경고가 나오지 않았지만 적용되는지는 확인하지 못했다.
+경고 문구는 `Ignored unsupported project-local config keys in .../.codex/config.toml: model_provider, model_providers. If you want these settings to apply, manually set them in your user-level config.toml.`이다.
+
+레포가 API 요청의 목적지를 바꾸거나 알림 훅으로 명령을 실행하는 길은 막혀 있다.
+
+반면 샌드박스를 `danger-full-access`로 올리는 것과 MCP 서버 명령을 등록하는 것은 막혀 있지 않다. 신뢰한다는 것은 그 레포가 내 쉘에서 돌 명령까지 정할 수 있다는 의미라서, 외부 레포를 trusted에 올리기 전에 `.codex/config.toml`을 먼저 읽어 본다.
+
+표에 없는 키(`web_search`, `project_doc_max_bytes` 등)는 경고가 나오지 않았지만 적용되는지는 확인하지 못했다.
 
 두 가지는 확인하지 못했다. 처음 열 때 TUI가 묻는 신뢰 확인 화면은 이 환경에서 돌려 보지 못했고, 설정 파일에 직접 적은 경우만 확인했다. 신뢰 항목은 git 루트 경로로 적었고, 하위 디렉토리(`/repo/sub`)에서 실행해도 루트의 `.codex/config.toml`이 적용됐다. git 저장소가 아닌 디렉토리는 시험하지 않았다.
 
@@ -130,7 +154,9 @@ codex -p batch  exec "src/legacy 아래 deprecated import를 전부 새 경로�
 
 ## 추론 강도를 올리면 얼마나 느려지나
 
-`model_reasoning_effort`에 `minimal`, `low`, `medium`, `high`, `xhigh`를 쓰고 요청 본문의 `reasoning.effort`가 값 그대로 나가는 것까지는 확인했다. 지연과 토큰이 단계마다 얼마나 늘어나는지는 측정하지 못했다. 이 환경에는 OpenAI 계정이 없어 모델을 호출할 수 없었고, 목 서버로 잰 시간은 모델이 하는 일이 없으므로 의미가 없다. 그래서 다른 글에서 가져온 수치나 추정치는 넣지 않았다.
+`model_reasoning_effort`에 `minimal`, `low`, `medium`, `high`, `xhigh`를 쓰고 요청 본문의 `reasoning.effort`가 값 그대로 나가는 것까지는 확인했다. 지연과 토큰이 단계마다 얼마나 늘어나는지는 측정하지 못했다.
+
+이 환경에는 OpenAI 계정이 없어 모델을 호출할 수 없었고, 목 서버로 잰 시간은 모델이 하는 일이 없으므로 의미가 없다. 그래서 다른 글에서 가져온 수치나 추정치는 넣지 않았다.
 
 로컬에서 확인한 것은 값이 어떻게 처리되느냐다.
 
@@ -143,7 +169,9 @@ codex -p batch  exec "src/legacy 아래 deprecated import를 전부 새 경로�
 
 `"bogus"`가 그대로 나간다는 것은 오타가 서버까지 간다는 뜻이다. 서버가 이런 값에 어떻게 반응하는지는 확인하지 못했다. 다섯 가지 중 하나만 쓴다.
 
-직접 측정하려면 같은 프롬프트를 강도별로 여러 번 돌려 중앙값을 본다. `codex exec --json`의 마지막 `turn.completed` 이벤트에 `usage`가 들어 있고, 필드는 `input_tokens`, `cached_input_tokens`, `cache_write_input_tokens`, `output_tokens`, `reasoning_output_tokens`다(목 서버로 이벤트 모양을 확인했다). 아래 스크립트는 그 구조에 맞춰 목 서버에서 끝까지 돌려 본 것이고, 실제 모델에 붙여서 돌린 적은 없다.
+직접 측정하려면 같은 프롬프트를 강도별로 여러 번 돌려 중앙값을 본다. `codex exec --json`의 마지막 `turn.completed` 이벤트에 `usage`가 들어 있고, 필드는 `input_tokens`, `cached_input_tokens`, `cache_write_input_tokens`, `output_tokens`, `reasoning_output_tokens`다.
+
+목 서버로 이벤트 모양을 확인했다. 아래 스크립트는 그 구조에 맞춰 목 서버에서 끝까지 돌려 본 것이고, 실제 모델에 붙여서 돌린 적은 없다.
 
 ```python
 import json, statistics, subprocess, time
@@ -175,7 +203,9 @@ for effort in EFFORTS:
           f"output={statistics.median(out):7.0f} reasoning={statistics.median(rsn):7.0f}")
 ```
 
-`stdin=subprocess.DEVNULL`을 빼면 `codex exec`가 `Reading additional input from stdin...`을 찍고 입력을 기다린다. 이 문서를 쓰려고 처음 돌린 `codex exec "hi"`가 이것 때문에 멈췄다(`</dev/null`을 붙이면 풀린다). 비용을 같이 보려면 `cached_input_tokens`가 첫 실행과 이후 실행에서 다르게 나오므로 첫 회차를 버리고 센다.
+`stdin=subprocess.DEVNULL`을 빼면 `codex exec`가 `Reading additional input from stdin...`을 찍고 입력을 기다린다. 이 문서를 쓰려고 처음 돌린 `codex exec "hi"`가 이것 때문에 멈췄다(`</dev/null`을 붙이면 풀린다).
+
+비용을 같이 보려면 `cached_input_tokens`가 첫 실행과 이후 실행에서 다르게 나오므로 첫 회차를 버리고 센다.
 
 ---
 
@@ -242,12 +272,26 @@ sequenceDiagram
 
 - 요청 경로는 `POST {base_url}/responses`이고 `query_params`가 쿼리스트링으로, `http_headers`가 헤더로 붙는다(`POST /gw/v1/responses?api-version=2025-01-01`, `x-team: platform`).
 - `wire_api`를 생략하면 `responses`로 동작한다. 생략한 설정으로 같은 경로가 나갔다.
-- `wire_api = "chat"`은 설정 로드 단계에서 거부된다. 메시지는 ``wire_api = "chat" is no longer supported.``이고 요청은 나가지 않는다. 그래서 Chat Completions만 지원하는 게이트웨이나 모델 서버는 이 버전의 Codex에 직접 붙지 못한다. 앞단에 Responses API 형식을 받아 주는 변환 계층이 있어야 한다. chat에서 responses로 바뀌며 요청 본문이 어떻게 달라지는지는 chat 요청 자체가 거부되어 비교하지 못했다.
-- `env_key`를 적었는데 환경변수가 비어 있으면 `ERROR: Missing environment variable: ...`로 종료 코드 1이다. 서버에 요청은 가지 않는다. `env_key`를 아예 빼면 `Authorization` 헤더 없이 요청이 나간다(로컬 서버 용도).
-- 서버가 안 떠 있으면(연결 거부) 기본 설정에서 `Reconnecting... waiting for network`를 끝없이 반복한다. `request_max_retries = 1`, `stream_max_retries = 1`을 넣어도 60초 안에 끝나지 않았다. `--disable unbounded_connection_retries`(또는 `-c features.unbounded_connection_retries=false`)를 같이 주면 같은 설정에서 1초 만에 `Connection failed: error sending request`로 종료 코드 1이었다. CI에서 게이트웨이가 죽었을 때 잡이 끝없이 도는 원인이 이 기본값이라서, 비대화형 잡에는 이 플래그와 바깥쪽 `timeout`을 같이 건다.
-- 모델 이름을 Codex가 모르면(`qwen3-coder:30b` 같은 이름) `warning: Model metadata for ... not found. Defaulting to fallback metadata; this can degrade performance and cause issues.`가 뜨고 계속 실행된다. 요청에 실리는 도구는 9개였다. 이 경고가 성능에 실제로 얼마나 영향을 주는지는 측정하지 못했다.
+- `wire_api = "chat"`은 설정 로드 단계에서 거부된다. 메시지는 ``wire_api = "chat" is no longer supported.``이고 요청은 나가지 않는다.
 
-Ollama는 두 방법이 있다. 하나는 `--oss --local-provider ollama`(또는 `lmstudio`)다. 이 경로는 먼저 `localhost:11434`에 `GET /v1/models`를 보내 서버를 확인한다. 서버가 없으면 `OSS setup failed: No running Ollama server detected. Start it with: ollama serve ...`로 종료 코드 1이다. 11434에서 `/v1/models`에 404를 돌려주는 서버를 띄워도 같은 메시지가 나왔다. 서버는 떠 있는데 이 메시지가 나오면 `/v1/models` 응답부터 `curl`로 확인한다.
+    그래서 Chat Completions만 지원하는 게이트웨이나 모델 서버는 이 버전의 Codex에 직접 붙지 못한다. 앞단에 Responses API 형식을 받아 주는 변환 계층이 있어야 한다.
+
+    chat에서 responses로 바뀌며 요청 본문이 어떻게 달라지는지는 chat 요청 자체가 거부되어 비교하지 못했다.
+- `env_key`를 적었는데 환경변수가 비어 있으면 `ERROR: Missing environment variable: ...`로 종료 코드 1이다. 서버에 요청은 가지 않는다. `env_key`를 아예 빼면 `Authorization` 헤더 없이 요청이 나간다(로컬 서버 용도).
+- 서버가 안 떠 있으면(연결 거부) 기본 설정에서 `Reconnecting... waiting for network`를 끝없이 반복한다. `request_max_retries = 1`, `stream_max_retries = 1`을 넣어도 60초 안에 끝나지 않았다.
+
+    `--disable unbounded_connection_retries`(또는 `-c features.unbounded_connection_retries=false`)를 같이 주면 같은 설정에서 1초 만에 `Connection failed: error sending request`로 종료 코드 1이었다.
+
+    CI에서 게이트웨이가 죽었을 때 잡이 끝없이 도는 원인이 이 기본값이라서, 비대화형 잡에는 이 플래그와 바깥쪽 `timeout`을 같이 건다.
+- 모델 이름을 Codex가 모르면(`qwen3-coder:30b` 같은 이름) `warning: Model metadata for ... not found. Defaulting to fallback metadata; this can degrade performance and cause issues.`가 뜨고 계속 실행된다.
+
+    요청에 실리는 도구는 9개였다. 이 경고가 성능에 실제로 얼마나 영향을 주는지는 측정하지 못했다.
+
+Ollama는 두 방법이 있다. 하나는 `--oss --local-provider ollama`(또는 `lmstudio`)다.
+
+이 경로는 먼저 `localhost:11434`에 `GET /v1/models`를 보내 서버를 확인한다. 서버가 없으면 `OSS setup failed: No running Ollama server detected. Start it with: ollama serve ...`로 종료 코드 1이다.
+
+11434에서 `/v1/models`에 404를 돌려주는 서버를 띄워도 같은 메시지가 나왔다. 서버는 떠 있는데 이 메시지가 나오면 `/v1/models` 응답부터 `curl`로 확인한다.
 
 다른 하나는 위의 `model_providers`로 직접 쓰는 방법이다.
 
@@ -261,7 +305,9 @@ base_url = "http://127.0.0.1:11434/v1"
 wire_api = "responses"
 ```
 
-이 설정으로 11434에 `POST /v1/responses`가 `Authorization` 없이 나가는 것까지 확인했다. 실제 Ollama가 이 경로를 받아 주는지, 응답 스트림을 Codex가 해석하는지는 Ollama를 설치하지 못해서 확인하지 못했다. `wire_api = "chat"`이 거부되므로 Ollama 쪽이 `/v1/responses`를 받아 주어야 이 방법이 성립한다. 어느 버전부터 되는지는 모른다.
+이 설정으로 11434에 `POST /v1/responses`가 `Authorization` 없이 나가는 것까지 확인했다. 실제 Ollama가 이 경로를 받아 주는지, 응답 스트림을 Codex가 해석하는지는 Ollama를 설치하지 못해서 확인하지 못했다.
+
+`wire_api = "chat"`이 거부되므로 Ollama 쪽이 `/v1/responses`를 받아 주어야 이 방법이 성립한다. 어느 버전부터 되는지는 모른다.
 
 ---
 
@@ -290,11 +336,15 @@ disabled_tools = ["delete_item"]
 | `enabled_tools = []` | 네임스페이스 자체가 없음 |
 | `enabled_tools = ["read_itm"]` (오타) | 네임스페이스 자체가 없음, 경고 없음 |
 
-마지막 줄이 함정이다. 도구 이름을 잘못 쓰면 서버가 통째로 사라지고 아무 메시지도 없다. "도구를 하나만 열었는데 아무것도 안 보인다"면 이름이 서버가 내려 주는 이름과 글자 단위로 같은지 `tools/list` 응답과 대조한다. 쓰기 도구를 막는 용도라면 `enabled_tools`로 허용 목록을 만드는 쪽이 새 도구가 추가돼도 자동으로 열리지 않는다. 쓰기·삭제를 막는 권한 설계는 [MCP Security](../MCP/MCP_Security.md)에 더 있다.
+마지막 줄이 함정이다. 도구 이름을 잘못 쓰면 서버가 통째로 사라지고 아무 메시지도 없다. "도구를 하나만 열었는데 아무것도 안 보인다"면 이름이 서버가 내려 주는 이름과 글자 단위로 같은지 `tools/list` 응답과 대조한다.
+
+쓰기 도구를 막는 용도라면 `enabled_tools`로 허용 목록을 만드는 쪽이 새 도구가 추가돼도 자동으로 열리지 않는다. 쓰기·삭제를 막는 권한 설계는 [MCP Security](../MCP/MCP_Security.md)에 더 있다.
 
 한 가지 한계가 있다. 알려진 모델(`gpt-6.1-sol`)로 돌리면 첫 요청 본문에 MCP 도구 이름이 없고 `tool_search`가 있었다. 이유는 확인하지 않았다. 위 표는 Codex가 모르는 모델 이름(`-m zz-unknown`)으로 돌려 도구 목록이 요청에 그대로 실리는 상태에서 읽었다. 알려진 모델에서 필터가 같은 결과를 내는지 요청 본문으로는 확인하지 못했다.
 
 ### 서버가 늦게 뜰 때
+
+아래 도식은 `codex exec`가 MCP 서버를 기다리는지 여부가 `required` 설정에 따라 갈리는 흐름을 보여준다. `required`가 없으면 서버가 늦어도 첫 요청이 먼저 나간다.
 
 ```mermaid
 flowchart TD
@@ -317,7 +367,11 @@ flowchart TD
 | `required = true`, `startup_timeout_sec = 20` | 5.7초 걸린 뒤 종료 코드 0, 도구 포함 |
 | 존재하지 않는 `command` (`required` 없음) | 종료 코드 0, 터미널 경고 없음 |
 
-둘째 줄이 오해하기 쉽다. 타임아웃을 20초로 늘려도 `exec`는 서버를 기다리지 않는다. 그래서 파이프라인에서 "MCP 도구를 못 찾겠다는 답이 가끔 나온다"는 증상이 서버 시작 시간과 요청 전송 시간의 경합이다. 지연이 없는 서버로 돌렸을 때는 도구가 실렸고 지연을 주면 빠졌다. 같은 설정이 어떤 날은 되고 어떤 날은 안 되는 이유가 된다. 비대화형 실행에서 해당 서버가 필수라면 `required = true`를 넣어 실패를 종료 코드로 드러내고, 시작이 오래 걸리는 서버는 `startup_timeout_sec`을 같이 늘린다.
+둘째 줄이 오해하기 쉽다. 타임아웃을 20초로 늘려도 `exec`는 서버를 기다리지 않는다. 그래서 파이프라인에서 "MCP 도구를 못 찾겠다는 답이 가끔 나온다"는 증상이 서버 시작 시간과 요청 전송 시간의 경합이다.
+
+지연이 없는 서버로 돌렸을 때는 도구가 실렸고 지연을 주면 빠졌다. 같은 설정이 어떤 날은 되고 어떤 날은 안 되는 이유가 된다.
+
+비대화형 실행에서 해당 서버가 필수라면 `required = true`를 넣어 실패를 종료 코드로 드러내고, 시작이 오래 걸리는 서버는 `startup_timeout_sec`을 같이 늘린다.
 
 TUI에서 같은 상황이 어떻게 보이는지는 시험하지 못했다. 위 내용은 `codex exec` 기준이다. `startup_timeout_ms`라는 키도 시험했는데 경고가 나오지 않았고 효과도 확인하지 못했으므로 `startup_timeout_sec`만 쓴다.
 
