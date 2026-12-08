@@ -1,7 +1,7 @@
 ---
 title: CORS (Cross-Origin Resource Sharing)
 tags: [web-server, security]
-updated: 2025-12-10
+updated: 2026-12-08
 ---
 
 # CORS (Cross-Origin Resource Sharing)
@@ -12,7 +12,6 @@ updated: 2025-12-10
 
 웹 브라우저는 기본적으로 Same-Origin Policy(동일 출처 정책)라는 보안 메커니즘을 가진다. 이 정책은 웹의 보안을 지키는 기본적인 방어선이다.
 
-**실무 팁:**
 Same-Origin Policy는 브라우저가 다른 출처의 리소스 접근을 차단한다. CORS는 서버가 명시적으로 허용한 요청만 통과시킨다.
 
 동일 출처 정책이란, 웹 페이지가 오직 같은 출처(Origin)에서만 리소스를 요청할 수 있도록 제한하는 정책이다. 여기서 출처는 다음 세 가지 요소의 조합으로 정의된다:
@@ -37,7 +36,6 @@ Same-Origin Policy는 브라우저가 다른 출처의 리소스 접근을 차�
 
 CORS는 "모든 요청을 허용하자"가 아니라 "서버가 명시적으로 허용한 요청만 통과시키자"는 원칙을 가진다. 이는 보안을 유지하면서도 필요한 경우에만 크로스 오리진 요청을 허용하는 접근법이다.
 
-**실무 팁:**
 CORS는 서버에서 설정한다. 클라이언트는 CORS를 우회할 수 없다. 개발 환경에서는 모든 출처를 허용할 수 있지만, 프로덕션에서는 특정 도메인만 허용한다.
 
 ## CORS의 작동 원리와 메커니즘
@@ -48,12 +46,9 @@ CORS는 브라우저와 서버 간의 협력으로 이루어지는 보안 메커
 
 1. 요청 전 검증: 브라우저가 요청을 보내기 전에 해당 요청이 CORS 정책에 위배되는지 확인
 2. 서버 응답 검증: 서버로부터 받은 응답에 적절한 CORS 헤더가 있는지 확인
-3. 헤더 분석: `Access-Control-Allow-Origin` 헤더를 통해 현재 출처가 허용되는지 판단
+3. 헤더 분석: `Access-Control-Allow-Origin` 헤더로 현재 출처가 허용되는지 판단
 
-만약 이 과정에서 문제가 발견되면, 브라우저는 요청을 차단하고 개발자 도구에 다음과 같은 오류를 표시한다:
-
-**실무 팁:**
-CORS 오류는 브라우저 콘솔에서 확인할 수 있다. 네트워크 탭에서 OPTIONS 요청과 실제 요청을 확인한다.
+만약 이 과정에서 문제가 발견되면, 브라우저는 요청을 차단하고 개발자 도구 콘솔에 오류를 표시한다. 네트워크 탭에서 OPTIONS 요청과 실제 요청을 함께 확인한다.
 
 ```
 Access to fetch at 'http://api.example.com/data' from origin 'http://localhost:3000' 
@@ -63,7 +58,7 @@ on the requested resource.
 
 ### CORS 헤더의 역할과 의미
 
-CORS는 HTTP 헤더를 통해 구현된다. 주요 헤더들은 다음과 같다:
+CORS는 HTTP 헤더로 구현된다. 주요 헤더들은 다음과 같다:
 
 **요청 헤더 (브라우저가 자동으로 추가)**
 - `Origin`: 요청을 보내는 페이지의 출처
@@ -76,7 +71,6 @@ CORS는 HTTP 헤더를 통해 구현된다. 주요 헤더들은 다음과 같다
 - `Access-Control-Allow-Headers`: 허용할 요청 헤더들
 - `Access-Control-Allow-Credentials`: 인증 정보 포함 요청 허용 여부
 
-**실무 팁:**
 CORS 헤더는 서버에서 설정해야 한다. Nginx에서는 `add_header` 지시어를 사용한다.
 
 ### Simple Request vs Preflight Request
@@ -94,7 +88,6 @@ CORS 요청은 크게 두 가지 유형으로 나뉜다:
 - 커스텀 헤더 사용 (Authorization, Content-Type: application/json 등)
 - 이런 요청은 실제 요청 전에 OPTIONS 메서드로 사전 요청을 보내서 서버의 허용 여부를 확인
 
-**실무 팁:**
 Simple Request는 Preflight 없이 바로 전송된다. Preflight는 OPTIONS 요청으로 서버의 허용 여부를 확인한다.
 
 ### 현실에서 CORS가 필요한 상황들
@@ -129,9 +122,9 @@ has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is pres
 on the requested resource.
 ```
 
-이 오류의 의미를 정확히 이해하는 것이 중요하다. 브라우저는 "서버가 이 요청을 허용한다고 명시적으로 말하지 않았으니 차단하겠다"는 것이다.
+브라우저는 "서버가 이 요청을 허용한다고 명시적으로 말하지 않았으니 차단하겠다"고 판단한다. 이 오류는 그 판단의 결과다.
 
-### CORS 오류의 다양한 패턴
+### CORS 오류 패턴
 
 **1. 기본적인 Origin 문제**
 - 가장 흔한 경우로, 서버에 CORS 설정이 전혀 없는 상황
@@ -170,9 +163,6 @@ on the requested resource.
 #### 1. 서버 측 설정의 중요성
 
 CORS 문제 해결의 핵심은 서버에서 적절한 헤더를 설정하는 것이다. 클라이언트(브라우저) 측에서는 CORS를 우회할 방법이 없다. 이는 보안상 의도된 설계다.
-
-**실무 팁:**
-CORS는 서버에서만 해결할 수 있다. 클라이언트는 CORS를 우회할 수 없다.
 
 **기본 원칙**:
 - 모든 크로스 오리진 요청은 서버의 명시적 허용이 필요
@@ -226,7 +216,6 @@ CORS는 서버에서만 해결할 수 있다. 클라이언트는 CORS를 우회�
 
 Preflight Request는 브라우저의 방어적 프로그래밍 철학을 보여주는 사례다. 브라우저는 "이 요청이 서버에 부담을 줄 수 있으니 미리 확인해보자"는 생각으로 작동한다.
 
-**실무 팁:**
 Preflight는 실제 요청 전에 OPTIONS 요청을 보낸다. 서버가 OPTIONS 요청을 처리하지 않으면 실제 요청이 차단된다.
 
 **Preflight가 필요한 이유**:
@@ -263,7 +252,7 @@ Preflight는 실제 요청 전에 OPTIONS 요청을 보낸다. 서버가 OPTIONS
 - `Origin`: 요청을 보내는 출처
 
 **3단계: 서버의 응답**
-서버는 OPTIONS 요청에 대해 허용 여부를 응답한다:
+서버는 OPTIONS 요청에 허용 여부를 응답한다:
 - `Access-Control-Allow-Methods`: 허용할 메서드들
 - `Access-Control-Allow-Headers`: 허용할 헤더들
 - `Access-Control-Max-Age`: 이 정보를 캐시할 시간
@@ -275,7 +264,7 @@ Preflight는 실제 요청 전에 OPTIONS 요청을 보낸다. 서버가 OPTIONS
 
 **캐싱 활용**:
 - `Access-Control-Max-Age` 헤더로 Preflight 결과를 캐시
-- 동일한 요청에 대해서는 캐시된 정보 사용
+- 동일한 요청은 캐시된 정보 사용
 - 불필요한 OPTIONS 요청 감소
 
 **Simple Request로 전환**:
@@ -347,7 +336,7 @@ Preflight는 실제 요청 전에 OPTIONS 요청을 보낸다. 서버가 OPTIONS
 
 **실제 적용**:
 - CORS 정책 변경 시 점진적 적용
-- 다양한 환경에서의 CORS 설정 검증
+- 개발·스테이징·프로덕션 환경별 CORS 설정 검증
 - CORS 오류에 대한 적절한 에러 핸들링
 - 정기적인 CORS 정책 검토
 
@@ -394,7 +383,6 @@ CORS가 모든 상황의 해답은 아니다. 특정 상황에서는 다른 접�
 
 CORS를 이해하려면 다음 사항들을 숙지해야 한다:
 
-**실무 팁:**
 CORS는 서버에서 설정하는 보안 메커니즘이다. 개발 환경에서는 모든 출처를 허용할 수 있지만, 프로덕션에서는 특정 도메인만 허용한다.
 
 **기술적 이해**:
@@ -403,7 +391,7 @@ CORS는 서버에서 설정하는 보안 메커니즘이다. 개발 환경에서
 - 네트워크 프로토콜의 동작 원리
 
 **실무적 경험**:
-- 다양한 환경에서의 CORS 설정 경험
+- 개발·스테이징·프로덕션 환경별 CORS 설정 경험
 - CORS 오류 진단과 해결 경험
 - 보안과 개발 편의성의 균형점 찾기
 
