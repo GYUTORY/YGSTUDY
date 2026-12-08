@@ -1,14 +1,18 @@
 ---
 title: 데이터센터 패브릭의 BGP — spine-leaf eBGP, unnumbered, EVPN-VXLAN
 tags: [network, architecture, devops]
-updated: 2026-11-24
+updated: 2026-12-08
 ---
 
 # 데이터센터 패브릭의 BGP
 
-[쿠버네티스에서 쓰는 BGP](BGP_in_Kubernetes_Calico_Metal_LB_Cilium.md)는 노드와 ToR 사이의 세션 하나를 다뤘다. 그 ToR 위쪽이 어떻게 생겼는지는 거기서 "코어"라는 한 단어로 넘어갔다. 실제 데이터센터에서는 ToR이 leaf가 되고, leaf 위에 spine이 있고, 그 전체가 BGP 하나로 돌아가는 Clos 패브릭이다. 서버 팀이 "VM을 다른 랙으로 옮겼는데 3초 동안 안 붙는다", "L2 구간을 랙 사이로 늘려 달라"는 요청을 받으면 결국 이 패브릭 안의 BGP 이야기가 된다.
+[쿠버네티스에서 쓰는 BGP](BGP_in_Kubernetes_Calico_Metal_LB_Cilium.md)는 노드와 ToR 사이의 세션 하나를 다뤘다. 그 ToR 위쪽이 어떻게 생겼는지는 거기서 "코어"라는 한 단어로 넘어갔다.
 
-이 문서는 패브릭 안에서 BGP를 어떻게 쓰는지를 다룬다. spine-leaf에서 eBGP만 쓰는 이유, ASN을 어떻게 나눌지와 그 선택이 만드는 AS_PATH 문제, IPv4 주소 없이 세션을 올리는 unnumbered, 그 위에 EVPN을 얹어 VXLAN의 MAC 학습을 BGP로 넘기는 구조, 그리고 VM이 이동할 때와 MAC이 흔들릴 때 어떤 UPDATE가 오가는지를 순서대로 본다. 세션 보안과 타이머는 [BGP 세션 보안](BGP_Session_Security_TCP_AO_GTSM.md), [Graceful Restart와 BFD](BGP_Graceful_Restart_BFD_Convergence.md)에 있어서 여기서는 반복하지 않는다.
+실제 데이터센터에서는 ToR이 leaf가 되고, leaf 위에 spine이 있고, 그 전체가 BGP 하나로 돌아가는 Clos 패브릭이다. 서버 팀이 "VM을 다른 랙으로 옮겼는데 3초 동안 안 붙는다", "L2 구간을 랙 사이로 늘려 달라"는 요청을 받으면 결국 이 패브릭 안의 BGP 이야기가 된다.
+
+이 문서는 패브릭 안에서 BGP를 어떻게 쓰는지를 다룬다. spine-leaf에서 eBGP만 쓰는 이유, ASN을 어떻게 나눌지와 그 선택이 만드는 AS_PATH 문제, IPv4 주소 없이 세션을 올리는 unnumbered, 그 위에 EVPN을 얹어 VXLAN의 MAC 학습을 BGP로 넘기는 구조, 그리고 VM이 이동할 때와 MAC이 흔들릴 때 어떤 UPDATE가 오가는지를 순서대로 본다.
+
+세션 보안과 타이머는 [BGP 세션 보안](BGP_Session_Security_TCP_AO_GTSM.md), [Graceful Restart와 BFD](BGP_Graceful_Restart_BFD_Convergence.md)에 있으니 여기서는 반복하지 않는다.
 
 ## 확인한 범위
 
@@ -27,6 +31,8 @@ updated: 2026-11-24
 ## spine-leaf에서 eBGP만 쓰는 이유
 
 토폴로지는 단순하다. leaf는 서버를 받고, spine은 leaf끼리만 이어 준다. 모든 leaf가 모든 spine과 링크를 하나씩 가지므로 leaf 사이 경로는 항상 "leaf → spine → leaf" 두 홉이고, 경로 수는 spine 수와 같다.
+
+아래 도식은 이 랩의 토폴로지다. 실선은 leaf와 spine 사이 eBGP 링크이고, 점선은 lf1과 lf3 사이에 VNI 10010으로 만들어지는 VXLAN 터널이다.
 
 ```mermaid
 flowchart TB
@@ -83,7 +89,9 @@ spine tier는 ASN 하나를 공유한다. 논쟁이 되는 쪽은 leaf다. 선�
 | 랙 단위(ToR 쌍이 공유) | 랙 수만큼 | 같은 랙의 쌍끼리는 자기 ASN이 경로에 있음 | 쌍이 서로 받으려면 allowas-in 또는 as-override |
 | leaf 전체 공유 | 1개 | 모든 leaf 사이에서 자기 ASN이 경로에 있음 | 모든 leaf에 allowas-in 또는 spine에 as-override |
 
-ASN이 모자라는 걱정은 보통 하지 않아도 된다. 2바이트 private 범위(64512~65534)는 1,023개이고, 4바이트 private 범위(4200000000~4294967294, RFC 6996)를 쓰면 leaf를 몇천 대로 늘려도 남는다. 고유 ASN 방식이 싫은 진짜 이유는 ASN 번호를 leaf마다 배정하고 문서화하고 자동화에 넣는 일이다. leaf를 교체하거나 추가할 때마다 번호가 하나 필요하고, 랙 단위로 주는 팀은 ToR 쌍이 같은 번호를 갖게 해서 번호 대장을 랙 대장과 일치시킨다.
+ASN이 모자라는 걱정은 보통 하지 않아도 된다. 2바이트 private 범위(64512~65534)는 1,023개이고, 4바이트 private 범위(4200000000~4294967294, RFC 6996)를 쓰면 leaf를 몇천 대로 늘려도 남는다.
+
+고유 ASN 방식이 싫은 진짜 이유는 ASN 번호를 leaf마다 배정하고 문서화하고 자동화에 넣는 일이다. leaf를 교체하거나 추가할 때마다 번호가 하나 필요하고, 랙 단위로 주는 팀은 ToR 쌍이 같은 번호를 갖게 해서 번호 대장을 랙 대장과 일치시킨다.
 
 ### 같은 ASN을 쓰면 경로가 사라진다
 
@@ -107,6 +115,8 @@ to-sp2 rcvd UPDATE about RD 10.0.0.12:2 [3]:[0]:[32]:[10.0.0.12] l2vpn evpn -- D
 
 unicast만이 아니다. lf2의 MAC(type 2)과 BUM 목록(type 3)도 같은 이유로 버려진다. 세션 상태에는 아무 흔적이 없어서 `show bgp summary`만 보면 정상으로 보인다. PfxRcd가 기대보다 적은 것만 단서다.
 
+아래 도식은 lf2가 낸 경로가 spine을 거쳐 lf3에 도착했을 때 자기 ASN 검사에서 걸러지는 과정과, 이를 푸는 두 가지 방법이 끼어드는 자리를 보여준다.
+
 ```mermaid
 flowchart LR
   A["lf2, AS 65102<br/>AS_PATH 65102"] --> S["spine, AS 65000<br/>AS_PATH 65000 65102"]
@@ -118,7 +128,7 @@ flowchart LR
   F --> B
 ```
 
-받는 쪽에서 풀 수도 있고 보내는 쪽(spine)에서 풀 수도 있다. 도식에서 `allowas-in`은 C에서 검사를 건너뛰는 것이고, `as-override`는 spine이 AS_PATH를 고쳐서 아예 검사에 안 걸리게 만드는 것이다.
+받는 쪽에서 풀 수도 있고 보내는 쪽(spine)에서 풀 수도 있다. 도식에서 `allowas-in`은 C에서 검사를 건너뛰고, `as-override`는 spine이 AS_PATH를 고쳐서 아예 검사에 걸리지 않게 한다.
 
 ### allowas-in
 
@@ -148,11 +158,17 @@ router bgp 65000
   neighbor to-lf3 as-override
 ```
 
-적용 뒤 lf3은 `10.0.0.12/32`를 `65000 65000`으로 받는다. 경로 길이는 유지되고 ASN만 바뀐다. FRR 8.1에서 확인한 제약이 하나 있다. `address-family l2vpn evpn` 안에 같은 명령을 넣어도 `show running-config`에 남지 않았고, lf2의 EVPN 경로는 여전히 거부됐다(`clear bgp *` 뒤에도 마찬가지였다). unicast에서는 되고 EVPN에서는 이 버전에서 쓸 수 없었다. EVPN 패브릭에서 ASN을 공유해야 한다면 leaf 쪽 allowas-in을 쓰는 것이 이 버전에서는 확실했다. 버전이 올라가면 달라질 수 있어서 쓰기 전에 `show running-config`로 설정이 남는지 본다.
+적용 뒤 lf3은 `10.0.0.12/32`를 `65000 65000`으로 받는다. 경로 길이는 유지되고 ASN만 바뀐다.
+
+FRR 8.1에서 확인한 제약이 하나 있다. `address-family l2vpn evpn` 안에 같은 명령을 넣어도 `show running-config`에 남지 않았고, lf2의 EVPN 경로는 여전히 거부됐다(`clear bgp *` 뒤에도 마찬가지였다).
+
+unicast에서는 되고 EVPN에서는 이 버전에서 쓸 수 없었다. EVPN 패브릭에서 ASN을 공유해야 한다면 leaf 쪽 allowas-in을 쓰는 것이 이 버전에서는 확실했다. 버전이 올라가면 달라질 수 있어서 쓰기 전에 `show running-config`로 설정이 남는지 본다.
 
 ## BGP unnumbered
 
-leaf-spine 링크마다 /31을 나누면 링크 수만큼 주소를 관리해야 한다. 3-stage Clos에서 leaf 48대, spine 4대면 링크가 192개다. unnumbered는 인터페이스에 자동으로 붙는 IPv6 link-local 주소로 세션을 맺고, IPv4 prefix는 IPv6 next hop으로 광고한다(RFC 5549, 현재는 RFC 8950이 대체). IPv4 주소를 링크에 쓰지 않으니 /31 대장이 사라진다.
+leaf-spine 링크마다 /31을 나누면 링크 수만큼 주소를 관리해야 한다. 3-stage Clos에서 leaf 48대, spine 4대면 링크가 192개다.
+
+unnumbered는 인터페이스에 자동으로 붙는 IPv6 link-local 주소로 세션을 맺고, IPv4 prefix는 IPv6 next hop으로 광고한다(RFC 5549, 현재는 RFC 8950이 대체). IPv4 주소를 링크에 쓰지 않으니 /31 대장이 사라진다.
 
 ```text
 router bgp 65101
@@ -177,13 +193,17 @@ BGP neighbor on to-sp1: fe80::a02f:12ff:fe4b:2cd1, remote AS 65000, local AS 651
                    IPv4 Unicast
 ```
 
-`Extended nexthop: advertised and received`가 핵심이다. IPv4 prefix를 IPv6 next hop으로 주고받으려면 양쪽이 이 capability를 가져야 한다. 일부러 꺼서 시험하지는 않았지만, 상대가 FRR이 아닌 장비일 때 세션은 올라오는데 prefix가 안 오면 가장 먼저 보는 줄이다. 경로는 앞의 `show ip route` 출력처럼 `fe80::...`를 next hop으로 갖고, 커널 FIB에도 IPv6 next hop으로 들어간다.
+`Extended nexthop: advertised and received`가 핵심이다. IPv4 prefix를 IPv6 next hop으로 주고받으려면 양쪽이 이 capability를 가져야 한다.
+
+일부러 꺼서 시험하지는 않았지만, 상대가 FRR이 아닌 장비일 때 세션은 올라오는데 prefix가 안 오면 가장 먼저 보는 줄이다. 경로는 앞의 `show ip route` 출력처럼 `fe80::...`를 next hop으로 갖고, 커널 FIB에도 IPv6 next hop으로 들어간다.
 
 운영에서 부딪히는 것은 두 가지다. router-id는 IPv4 주소가 없는 인터페이스에서 자동으로 뽑히지 않을 수 있으니 loopback /32를 두고 `bgp router-id`를 명시한다. 이웃 주소가 link-local이라 IP 기준으로 거는 ACL이나 모니터링 대시보드는 인터페이스 이름 기준으로 바꿔야 한다.
 
 ## EVPN이 하는 일
 
-VXLAN만 있으면 L2 프레임을 UDP 4789로 감싸 보낼 수는 있는데, 어느 VTEP 뒤에 어느 MAC이 있는지는 데이터 플레인에서 flood-and-learn으로 알아내야 한다. 모든 leaf가 모든 VNI의 BUM(broadcast, unknown unicast, multicast)을 받는 구조라 패브릭이 커질수록 부담이 커진다. EVPN은 이 학습을 BGP가 맡게 한다. VTEP이 로컬에서 MAC을 배우면 UPDATE로 알리고, 상대는 그것으로 FDB를 채운다.
+VXLAN만 있으면 L2 프레임을 UDP 4789로 감싸 보낼 수는 있는데, 어느 VTEP 뒤에 어느 MAC이 있는지는 데이터 플레인에서 flood-and-learn으로 알아내야 한다. 모든 leaf가 모든 VNI의 BUM(broadcast, unknown unicast, multicast)을 받는 구조라 패브릭이 커질수록 부담이 커진다.
+
+EVPN은 이 학습을 BGP가 맡게 한다. VTEP이 로컬에서 MAC을 배우면 UPDATE로 알리고, 상대는 그것으로 FDB를 채운다.
 
 두 방식에서 MAC이 퍼지는 길을 나란히 놓으면 차이는 학습이 일어나는 층이다. 왼쪽은 데이터 플레인, 오른쪽은 컨트롤 플레인이다.
 
@@ -266,9 +286,19 @@ Route Distinguisher: 10.0.0.12:2
                     RT:65102:10010 ET:8
 ```
 
-줄마다 읽는 순서가 있다. `Route Distinguisher`는 경로를 낸 leaf와 VNI를 구분하는 값이고, NLRI는 `[type]:[Ethernet Tag]:[MAC 길이]:[MAC]:[IP 길이]:[IP]` 순서다. 두 번째 줄의 next hop은 BGP 세션 상대가 아니라 **VTEP 주소**다. lf2의 경로는 spine을 통해 들어왔는데 next hop이 spine이 아니라 `10.0.0.12`다. `Path`의 `65000 65102`에서 spine ASN은 AS_PATH에 붙지만 next hop은 바뀌지 않았다. FRR 8.1이 EVPN 경로의 next hop을 eBGP에서도 유지한 덕분이다. 그래서 spine에는 VNI, vxlan 장치, VRF를 하나도 만들지 않았고 `address-family l2vpn evpn`에서 `neighbor fabric activate`만 켜 뒀다. 다른 NOS에서는 spine이 next hop을 고치는지 확인한다. 고치면 VXLAN 터널의 목적지가 spine이 돼서 트래픽이 spine으로 샌다.
+줄마다 읽는 순서가 있다. `Route Distinguisher`는 경로를 낸 leaf와 VNI를 구분하는 값이고, NLRI는 `[type]:[Ethernet Tag]:[MAC 길이]:[MAC]:[IP 길이]:[IP]` 순서다.
 
-`ET:8`은 encapsulation type이 VXLAN이라는 뜻이다. `RT`는 이 경로를 받을 VNI를 고르는 키이고, `Rmac`은 symmetric IRB에서 상대 leaf의 L3 VNI 쪽 MAC이다. MAC+IP 경로에 RT가 두 개(`65101:10010`, `65101:50001`) 붙는 이유는 L2 VNI와 L3 VNI에 모두 import되게 하려는 것이다.
+두 번째 줄의 next hop은 BGP 세션 상대가 아니라 **VTEP 주소**다. lf2의 경로는 spine을 거쳐 들어왔는데 next hop이 spine이 아니라 `10.0.0.12`다.
+
+`Path`의 `65000 65102`에서 spine ASN은 AS_PATH에 붙지만 next hop은 바뀌지 않았다. FRR 8.1이 EVPN 경로의 next hop을 eBGP에서도 유지한 덕분이다.
+
+그래서 spine에는 VNI, vxlan 장치, VRF를 하나도 만들지 않았고 `address-family l2vpn evpn`에서 `neighbor fabric activate`만 켜 뒀다.
+
+다른 NOS에서는 spine이 next hop을 고치는지 확인한다. 고치면 VXLAN 터널의 목적지가 spine이 돼서 트래픽이 spine으로 샌다.
+
+`ET:8`은 encapsulation type이 VXLAN이라는 뜻이다. `RT`는 이 경로를 받을 VNI를 고르는 키이고, `Rmac`은 symmetric IRB에서 상대 leaf의 L3 VNI 쪽 MAC이다.
+
+MAC+IP 경로에 RT가 두 개(`65101:10010`, `65101:50001`) 붙는 이유는 L2 VNI와 L3 VNI 양쪽에서 import되게 하기 위해서다.
 
 ## VNI, RD, RT 매핑
 
@@ -294,7 +324,11 @@ RD가 leaf마다 달라야 하는 이유는 같은 MAC이 두 leaf에 보일 수
 
 ### auto RT와 leaf별 ASN
 
-auto RT는 `ASN:VNI`이다. leaf마다 ASN이 다르면 lf1은 `65101:10010`을 export하고 lf2는 `65102:10010`을 export한다. 자기 RT는 서로 다른데 import가 된다. 이 랩에서 vm1이 lf2의 h2와 통신했고 `show evpn mac`에 remote MAC이 들어왔다. FRR 8.1이 auto로 만든 import RT를 VNI 부분만 보고 맞추는 것으로 보인다.
+auto RT는 `ASN:VNI`이다. leaf마다 ASN이 다르면 lf1은 `65101:10010`을 export하고 lf2는 `65102:10010`을 export한다.
+
+자기 RT는 서로 다른데 import가 된다. 이 랩에서 vm1이 lf2의 h2와 통신했고 `show evpn mac`에 remote MAC이 들어왔다.
+
+FRR 8.1이 auto로 만든 import RT를 VNI 부분만 보고 맞추는 것으로 보인다.
 
 한 leaf에만 명시 RT를 줬더니 그 leaf가 상대를 못 보기 시작했다.
 
@@ -305,7 +339,11 @@ router bgp 65101
    route-target both 64512:10010
 ```
 
-적용 전에는 lf1의 `show evpn mac vni 10010`에 h2 MAC이 있었는데 적용 뒤에 사라졌다. lf1이 `64512:10010`만 import하게 돼서 lf2가 내보내는 `65102:10010`을 안 받는다. 명시 RT를 쓸 거면 패브릭 전체 leaf에 같은 값을 한꺼번에 넣는다. auto RT에서 일부만 명시로 옮기는 중간 상태가 장애 구간이다. 벤더 NOS의 auto RT 매칭 규칙은 FRR과 같다고 가정하지 않고 문서에서 확인한다.
+적용 전에는 lf1의 `show evpn mac vni 10010`에 h2 MAC이 있었는데 적용 뒤에 사라졌다. lf1이 `64512:10010`만 import하게 돼서 lf2가 내보내는 `65102:10010`을 안 받는다.
+
+명시 RT를 쓸 거면 패브릭 전체 leaf에 같은 값을 한꺼번에 넣는다. auto RT에서 일부만 명시로 옮기는 중간 상태가 장애 구간이다.
+
+벤더 NOS의 auto RT 매칭 규칙은 FRR과 같다고 가정하지 않고 문서에서 확인한다.
 
 ### type 5의 RD가 겹친 사고
 
@@ -323,7 +361,11 @@ Route Distinguisher: 10.99.0.1:3
                     10.0.0.13                0             0 65103 ?
 ```
 
-lf1과 lf2의 RD가 둘 다 `10.10.10.1:3`이다. 같은 RD에 같은 prefix면 같은 NLRI라서 spine은 하나(lf2)만 best로 고르고 lf3에게는 그것만 내려보낸다. lf3의 테이블에는 lf1의 `10.10.10.0/24`가 없었다. lf3의 RD는 `10.99.0.1:3`으로 또 달랐다. VRF에 있는 가장 큰 주소가 `ext0`의 `10.99.0.1`이기 때문이다. VRF에 주소를 하나 더 붙이면 RD가 바뀌는 것이다.
+lf1과 lf2의 RD가 둘 다 `10.10.10.1:3`이다. 같은 RD에 같은 prefix면 같은 NLRI라서 spine은 하나(lf2)만 best로 고르고 lf3에게는 그것만 내려보낸다.
+
+lf3의 테이블에는 lf1의 `10.10.10.0/24`가 없었다. lf3의 RD는 `10.99.0.1:3`으로 또 달랐다.
+
+VRF에 있는 가장 큰 주소가 `ext0`의 `10.99.0.1`이기 때문이다. VRF에 주소를 하나 더 붙이면 RD가 바뀐다.
 
 위 출력을 흐름으로 그리면 lf1의 경로가 어디서 사라지는지 보인다. lf1과 lf2의 RD가 같아서 spine이 둘을 같은 NLRI로 취급한다.
 
@@ -342,7 +384,11 @@ router bgp 65101 vrf tenant1
  bgp router-id 10.0.0.11
 ```
 
-lf3이 받는 RD가 `10.0.0.11:3`, `10.0.0.12:3`, `10.0.0.13:3`으로 갈라졌고 세 경로가 모두 보였다. anycast gateway를 쓰는 패브릭이면 이 문제를 거의 확실히 만난다. VRF 안의 주소가 모든 leaf에서 같으니 router-id 자동 선택이 같은 값으로 수렴하기 때문이다. 처음부터 VRF마다 `bgp router-id`를 주거나 RD를 `rd vpn export`로 직접 정한다.
+lf3이 받는 RD가 `10.0.0.11:3`, `10.0.0.12:3`, `10.0.0.13:3`으로 갈라졌고 세 경로가 모두 보였다.
+
+anycast gateway를 쓰는 패브릭이면 이 문제를 거의 확실히 만난다. VRF 안의 주소가 모든 leaf에서 같으니 router-id 자동 선택이 같은 값으로 수렴하기 때문이다.
+
+처음부터 VRF마다 `bgp router-id`를 주거나 RD를 `rd vpn export`로 직접 정한다.
 
 ## anycast gateway
 
@@ -355,7 +401,13 @@ ip link set br10 master tenant1
 ip addr add 10.10.10.1/24 dev br10
 ```
 
-VM은 gateway의 MAC을 ARP로 한 번 배운다. VM이 다른 leaf로 옮겨도 그 leaf가 같은 MAC으로 응답하니 VM의 ARP 캐시가 그대로 유효하다. 이동 직후에 gateway가 안 보이는 구간이 없다. 이 방식이 없으면 VRRP나 HSRP처럼 active leaf 하나를 gateway로 두는 구조가 되고, VM이 이동할 때마다 hairpin을 타거나 gateway ARP를 다시 풀어야 한다. vm1에서 `10.99.0.1`(lf3의 VRF에 있는 prefix)로 ping을 보내면 lf1이 L3 VNI로 직접 라우팅해서 lf3으로 보낸다. 첫 번째 응답의 RTT는 111ms였고 두 번째는 0.1ms 안팎이었다. 첫 패킷이 ARP와 FDB 학습을 기다린 것으로 본다.
+VM은 gateway의 MAC을 ARP로 한 번 배운다. VM이 다른 leaf로 옮겨도 그 leaf가 같은 MAC으로 응답하니 VM의 ARP 캐시가 그대로 유효하다. 이동 직후에 gateway가 안 보이는 구간이 없다.
+
+이 방식이 없으면 VRRP나 HSRP처럼 active leaf 하나를 gateway로 두는 구조가 되고, VM이 이동할 때마다 hairpin을 타거나 gateway ARP를 다시 풀어야 한다.
+
+vm1에서 `10.99.0.1`(lf3의 VRF에 있는 prefix)로 ping을 보내면 lf1이 L3 VNI로 직접 라우팅해서 lf3으로 보낸다.
+
+첫 번째 응답의 RTT는 111ms였고 두 번째는 0.1ms 안팎이었다. 첫 패킷이 ARP와 FDB 학습을 기다린 것으로 본다.
 
 ## 설정 전체
 
@@ -481,7 +533,11 @@ Route Distinguisher: 10.0.0.13:2
 
 `MM:1`이 MAC mobility extended community다. 시퀀스 번호가 1이라는 뜻으로, 받는 쪽은 같은 MAC에 대해 번호가 더 큰 경로를 이긴 쪽으로 본다. 이동 직후 h2에서 `ping 10.10.10.100`은 계속 성공했다. 새 leaf가 알린 type 2가 도착해서 FDB가 바뀌는 데 걸린 시간은 로그 타임스탬프 기준으로 같은 초 안이었다.
 
-주의할 점이 두 개 있다. 이동 전의 MAC+IP 형태 type 2는 withdraw됐고, 3초 뒤까지도 MAC만 있는 경로만 보였다. IP가 붙은 type 2는 새 leaf가 ARP 학습으로 그 IP를 알아야 다시 나오기 때문이다. 같은 서브넷 안의 통신은 MAC만 있어도 되지만, 다른 서브넷에서 라우팅으로 들어오는 트래픽은 호스트 IP 경로가 다시 생길 때까지 ARP 학습을 기다리게 된다. 이동 직후 라우팅된 트래픽만 잠깐 끊기는 증상은 이 구간과 맞물리는 경우가 있다. 랩에서는 이 구간의 패킷 손실을 재지 않았다.
+주의할 점이 두 개 있다. 이동 전의 MAC+IP 형태 type 2는 withdraw됐고, 3초 뒤까지도 MAC만 있는 경로만 보였다.
+
+IP가 붙은 type 2는 새 leaf가 ARP 학습으로 그 IP를 알아야 다시 나오기 때문이다. 같은 서브넷 안의 통신은 MAC만 있어도 되지만, 다른 서브넷에서 라우팅으로 들어오는 트래픽은 호스트 IP 경로가 다시 생길 때까지 ARP 학습을 기다리게 된다.
+
+이동 직후 라우팅된 트래픽만 잠깐 끊기는 증상은 이 구간과 맞물리는 경우가 있다. 랩에서는 이 구간의 패킷 손실을 재지 않았다.
 
 다른 하나는 이동한 VM이 GARP를 안 보내는 경우다. 새 leaf가 MAC을 학습하는 계기가 VM의 첫 프레임뿐이라, VM이 조용하면 이전 leaf가 계속 그 MAC의 주인으로 남는다. 이전 leaf의 로컬 MAC은 aging이 끝나야 지워지는데, 그 사이 원격 leaf들이 이전 leaf로 프레임을 보내서 블랙홀이 생기는 경우가 있다. 이 시나리오는 랩에서 재현하지 않았다.
 
@@ -538,7 +594,11 @@ router bgp 65101
   dup-addr-detection freeze permanent
 ```
 
-이 설정으로 같은 반복 이동을 돌렸을 때 관찰한 것은 경로가 잠깐 사라지고 시퀀스가 초기화되는 구간이었다. 세 번째 이동 직후에 lf2와 lf3의 FDB에서 MAC이 안 보였고, 네 번째 이동에서는 시퀀스가 `0/0`으로 되돌아 있었다. FDB에 MAC이 없으면 그 MAC으로 가는 프레임은 unknown unicast로 취급돼 head-end replication 목록 전체로 복제된다. FRR 문서상 freeze된 MAC은 `clear evpn dup-addr vni all`로 푸는 것이 정해진 절차다. 이 랩에서는 다섯 번째 이동부터 다시 정상 수렴했고, freeze 상태가 어느 조건에서 얼마나 유지되는지는 이 실험으로 정확히 확인하지 못했다. 켜기 전에 테스트 환경에서 한 번 흔들어 보고, 해제 절차를 운영 문서에 적어 둔다.
+이 설정으로 같은 반복 이동을 돌렸을 때 관찰한 것은 경로가 잠깐 사라지고 시퀀스가 초기화되는 구간이었다. 세 번째 이동 직후에 lf2와 lf3의 FDB에서 MAC이 안 보였고, 네 번째 이동에서는 시퀀스가 `0/0`으로 되돌아 있었다.
+
+FDB에 MAC이 없으면 그 MAC으로 가는 프레임은 unknown unicast로 취급돼 head-end replication 목록 전체로 복제된다. FRR 문서상 freeze된 MAC은 `clear evpn dup-addr vni all`로 푸는 것이 정해진 절차다.
+
+이 랩에서는 다섯 번째 이동부터 다시 정상 수렴했고, freeze 상태가 어느 조건에서 얼마나 유지되는지는 이 실험으로 정확히 확인하지 못했다. 켜기 전에 테스트 환경에서 한 번 흔들어 보고, 해제 절차를 운영 문서에 적어 둔다.
 
 중복 MAC 판정과 freeze의 상태 전이를 모으면 아래와 같다. 기본 설정은 `Duplicate`에서 멈추고, freeze를 켠 경우에만 `Frozen`으로 넘어간다.
 
@@ -558,7 +618,9 @@ flap이 의심되는 날 처음 보는 명령은 둘이다. `show evpn mac vni <
 
 서버를 leaf 두 대에 걸쳐 LACP로 묶으려면 두 leaf가 같은 LACP 시스템 ID로 응답해야 한다. 전통적인 방법은 MLAG다. leaf 둘이 peer-link로 상태를 동기화하고 하나의 논리 스위치처럼 행동한다. 패브릭에서 BGP가 하는 일은 그 쌍이 공유하는 anycast VTEP IP를 광고하는 정도다.
 
-ESI multihoming(RFC 7432)은 같은 일을 EVPN으로 한다. 서버가 붙은 링크 묶음을 ES(Ethernet Segment)로 부르고 ESI 값 하나를 준다. 같은 ESI를 가진 leaf들은 type 4로 서로를 발견해서 BUM을 어느 쪽이 서버에게 보낼지(DF) 선출하고, type 1로 "이 ES는 나를 통해 도달한다"를 광고한다. 링크가 끊기면 leaf가 type 1을 철회해서 원격 leaf가 그 ES에 속한 모든 MAC을 한 번에 지운다(mass withdraw).
+ESI multihoming(RFC 7432)은 같은 일을 EVPN으로 한다. 서버가 붙은 링크 묶음을 ES(Ethernet Segment)로 부르고 ESI 값 하나를 준다.
+
+같은 ESI를 가진 leaf들은 type 4로 서로를 발견해서 BUM을 어느 쪽이 서버에게 보낼지(DF) 선출하고, type 1로 "이 ES는 나를 거쳐 도달한다"를 광고한다. 링크가 끊기면 leaf가 type 1을 철회해서 원격 leaf가 그 ES에 속한 모든 MAC을 한 번에 지운다(mass withdraw).
 
 두 방식에서 leaf 쌍이 서로 상태를 맞추는 길이 다르다. MLAG는 leaf 사이 전용 링크, ESI는 spine을 지나는 BGP다.
 
@@ -584,7 +646,9 @@ flowchart LR
 | 장애 때 MAC 정리 | 쌍이 판단 | type 1 mass withdraw |
 | 운영에서 겪는 문제 | peer-link 단절 때 split-brain, 펌웨어 업그레이드를 쌍으로 맞춤 | NOS 지원 수준과 구현 완성도, 커널 요구 사항 |
 
-ESI 쪽이 좋아 보이지만 도입 장벽은 소프트웨어다. 이 랩의 FRR 8.1 구성은 VNI마다 vxlan 장치를 만드는 방식이라 ESI를 시험하지 못했다. FRR의 EVPN MH는 커널 버전과 vxlan 장치 방식에 제약이 있는 것으로 알고 있는데 그 부분을 직접 확인하지 않았으니, 사용하려면 쓰는 NOS의 문서에서 요구 사항을 먼저 본다. FRR 문서에 나오는 설정 모양을 옮기면 이렇고, 이 랩에서는 실행하지 않았다.
+ESI 쪽이 좋아 보이지만 도입 장벽은 소프트웨어다. 이 랩의 FRR 8.1 구성은 VNI마다 vxlan 장치를 만드는 방식이라 ESI를 시험하지 못했다.
+
+FRR의 EVPN MH는 커널 버전과 vxlan 장치 방식에 제약이 있는 것으로 알고 있는데 그 부분을 직접 확인하지 않았으니, 사용하려면 쓰는 NOS의 문서에서 요구 사항을 먼저 본다. FRR 문서에 나오는 설정 모양을 옮기면 이렇고, 이 랩에서는 실행하지 않았다.
 
 ```text
 interface bond1
@@ -613,9 +677,13 @@ flowchart TD
   c4 --> d4["양쪽 leaf에서 show evpn mac"]
 ```
 
-세션은 Established인데 EVPN 경로가 비어 있으면 address-family 활성화를 본다. `show bgp summary`는 address-family별로 표가 나뉘고, `L2VPN EVPN Summary`의 PfxRcd가 0이면 상대 쪽 `neighbor fabric activate`가 빠졌거나 반대편 leaf에 로컬 VNI가 아직 없다. VNI는 vxlan 장치가 브리지에 붙고 `up`일 때만 FRR에 보인다. `show bgp l2vpn evpn vni`에 목록이 비어 있으면 커널 쪽 구성부터 다시 본다.
+세션은 Established인데 EVPN 경로가 비어 있으면 address-family 활성화를 본다. `show bgp summary`는 address-family별로 표가 나뉘고, `L2VPN EVPN Summary`의 PfxRcd가 0이면 상대 쪽 `neighbor fabric activate`가 빠졌거나 반대편 leaf에 로컬 VNI가 아직 없다.
 
-prefix가 줄어 있으면 AS_PATH 루프를 의심한다. ASN을 공유하는 설계에서는 위에서 본 것처럼 에러도 없이 사라진다. 디버그를 켤 수 없는 환경이면 반대편에서 `show bgp ... neighbors <peer> advertised-routes`로 광고 목록을 보고, 이쪽 `received-routes`(soft-reconfiguration inbound 필요)와 개수를 비교한다.
+VNI는 vxlan 장치가 브리지에 붙고 `up`일 때만 FRR에 보인다. `show bgp l2vpn evpn vni`에 목록이 비어 있으면 커널 쪽 구성부터 다시 본다.
+
+prefix가 줄어 있으면 AS_PATH 루프를 의심한다. ASN을 공유하는 설계에서는 위에서 본 것처럼 에러도 없이 사라진다.
+
+디버그를 켤 수 없는 환경이면 반대편에서 `show bgp ... neighbors <peer> advertised-routes`로 광고 목록을 보고, 이쪽 `received-routes`(soft-reconfiguration inbound 필요)와 개수를 비교한다.
 
 type 5가 일부 leaf에서만 안 보이면 RD 중복을 의심한다. `show bgp l2vpn evpn route type prefix`에서 서로 다른 leaf의 경로가 같은 `Route Distinguisher` 아래 줄지어 나오면 그것이다.
 
@@ -623,7 +691,11 @@ VM 이동 직후 몇 초간 끊기는 증상은 BGP 문제가 아닌 경우가 �
 
 ## 재현 방법
 
-`/tmp/dcl`에 `lab.sh`(namespace·veth·VRF·bridge·vxlan 생성과 zebra·bgpd 기동)와 leaf·spine별 FRR 설정을 두고 `bash lab.sh up`으로 올렸다. 데몬마다 `unshare -m`으로 `/var/tmp/frr`을 tmpfs로 덮고, `vtysh --vty_socket /tmp/dcl/run/<노드>`로 노드를 골라 접속한다. 이 구조는 [BGP 실습 문서](BGP_Lab_FRR_Containerlab.md)와 같다. 이 문서의 설정 절에 나온 내용이 leaf 하나분이고, 나머지 leaf는 router-id, ASN, VTEP IP만 바꾼다. lf2와 lf3을 같은 ASN으로 만든 실험은 두 leaf의 `router bgp` 번호만 65102로 맞추고 처음부터 다시 올려서 했다. 이미 떠 있는 인스턴스의 ASN을 vtysh로 바꾸려고 `no router bgp`를 하면 VRF 인스턴스가 얽혀서 반영이 안 됐다.
+`/tmp/dcl`에 `lab.sh`(namespace·veth·VRF·bridge·vxlan 생성과 zebra·bgpd 기동)와 leaf·spine별 FRR 설정을 두고 `bash lab.sh up`으로 올렸다. 데몬마다 `unshare -m`으로 `/var/tmp/frr`을 tmpfs로 덮고, `vtysh --vty_socket /tmp/dcl/run/<노드>`로 노드를 골라 접속한다.
+
+이 구조는 [BGP 실습 문서](BGP_Lab_FRR_Containerlab.md)와 같다. 이 문서의 설정 절에 나온 내용이 leaf 하나분이고, 나머지 leaf는 router-id, ASN, VTEP IP만 바꾼다.
+
+lf2와 lf3을 같은 ASN으로 만든 실험은 두 leaf의 `router bgp` 번호만 65102로 맞추고 처음부터 다시 올려서 했다. 이미 떠 있는 인스턴스의 ASN을 vtysh로 바꾸려고 `no router bgp`를 하면 VRF 인스턴스가 얽혀서 반영이 안 됐다.
 
 ## 출처
 
