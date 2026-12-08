@@ -1,7 +1,7 @@
 ---
 title: OpenAI Codex 사용법 및 핵심 개념
 tags: [ai, devops, security]
-updated: 2026-10-01
+updated: 2026-12-08
 volatility: high
 ---
 
@@ -11,7 +11,9 @@ Codex는 OpenAI가 만든 에이전틱 코딩 도구다. 터미널 CLI, 데스�
 
 2021년에 나왔다가 2023년에 내려간 "Codex 모델"(GPT-3 기반, 초기 GitHub Copilot 엔진)과는 다른 제품이다. 검색하면 두 가지가 섞여 나온다.
 
-이 문서의 CLI 관련 내용은 `@openai/codex` 0.159.3을 설치해서 `--help`, `codex doctor`, `codex sandbox`를 직접 돌려 확인한 것이다. 모델 이름, 요금, 한도는 공식 문서(현재 `developers.openai.com/codex`가 `learn.chatgpt.com/docs`로 리다이렉트된다) 기준이고 자주 바뀐다. 직접 확인하지 못한 항목은 본문에 그렇게 적었다.
+이 문서의 CLI 관련 내용은 `@openai/codex` 0.159.3을 설치해서 `--help`, `codex doctor`, `codex sandbox`를 직접 돌려 확인한 것이다.
+
+모델 이름, 요금, 한도는 공식 문서(현재 `developers.openai.com/codex`가 `learn.chatgpt.com/docs`로 리다이렉트된다) 기준이고 자주 바뀐다. 직접 확인하지 못한 항목은 본문에 그렇게 적었다.
 
 ---
 
@@ -96,6 +98,8 @@ Codex는 명령 하나를 실행하기 전에 두 번 판정한다. 승인 정�
 
 ### 3.1 판정 순서
 
+아래 도식은 명령 하나가 승인 정책과 샌드박스 모드를 차례로 거쳐 실행되거나 막히는 경로를 보여준다. 승인을 받아도 샌드박스 단계에서 다시 걸릴 수 있다는 점을 보면 된다.
+
 ```mermaid
 flowchart TD
     A["명령 요청"] --> B{"승인 정책"}
@@ -126,7 +130,9 @@ flowchart TD
 
 설정 파일 없이 `codex doctor`를 돌렸을 때 기본값은 "파일시스템 제한 + 네트워크 제한 + 승인 `on-request`"로 나왔다.
 
-예전 문서에 있던 `untrusted` 정책은 0.159.3에서 `approval_policy = "untrusted"`가 설정 로드 오류(`config could not be loaded`)를 낸다. CLI 플래그 `-a`의 선택지도 `on-request`와 `never`뿐이다. `on-failure`는 설정 파일에서는 로드되지만 플래그 선택지에는 없어서 이미 퇴역한 값으로 보는 편이 안전하다.
+예전 문서에 있던 `untrusted` 정책은 0.159.3에서 `approval_policy = "untrusted"`가 설정 로드 오류(`config could not be loaded`)를 낸다.
+
+CLI 플래그 `-a`의 선택지도 `on-request`와 `never`뿐이다. `on-failure`는 설정 파일에서는 로드되지만 플래그 선택지에는 없어서 이미 퇴역한 값으로 보는 편이 안전하다.
 
 ### 3.3 실제로 막히는 지점
 
@@ -139,7 +145,9 @@ network_access = true
 
 이 값을 켜면 에이전트가 실행하는 모든 명령이 외부로 나갈 수 있다. 의존성이 한 번만 필요하면 사용자가 터미널에서 직접 설치하고 Codex는 그 뒤에 돌리는 쪽이 낫다.
 
-**커밋이 거부된다.** `.git`이 보호 경로라서 `workspace-write`의 에이전트는 `git commit`을 못 한다. 에이전트에게는 파일만 고치게 하고 커밋은 사람이 하거나, 커밋을 맡기려면 이 작업만 `danger-full-access` 세션으로 분리한다. 거부된 명령을 모델이 우회하려고 재시도할 수 있으니, 처음부터 프롬프트에 "커밋하지 말고 diff만 남겨라"를 적어 두는 게 낫다.
+**커밋이 거부된다.** `.git`이 보호 경로라서 `workspace-write`의 에이전트는 `git commit`을 못 한다. 에이전트에게는 파일만 고치게 하고 커밋은 사람이 하거나, 커밋을 맡기려면 이 작업만 `danger-full-access` 세션으로 분리한다.
+
+거부된 명령을 모델이 우회하려고 재시도할 수 있으니, 처음부터 프롬프트에 "커밋하지 말고 diff만 남겨라"를 적어 두는 게 낫다.
 
 **Linux에서 샌드박스가 아예 안 뜬다.** 이 문서를 쓴 서버에서 실제로 겪었다.
 
@@ -148,13 +156,21 @@ $ codex sandbox -- bash -c "touch w.txt"
 bwrap: Creating new namespace failed: No space left on device
 ```
 
-디스크 문제처럼 보이지만 `/proc/sys/user/max_user_namespaces` 값이 0이어서 비특권 사용자 네임스페이스를 못 만든 것이다. 공식 문서는 Linux와 WSL2에서 `bubblewrap`이 필요하고, 없으면 번들 헬퍼가 비특권 사용자 네임스페이스에 의존한다고 적는다. 그래서 컨테이너 안이나 네임스페이스를 막아 둔 커널에서는 둘 다 실패한다. 호스트가 허용하면 `sysctl user.max_user_namespaces`를 올리고, 못 올리는 환경이면 컨테이너 자체를 격리 경계로 삼고 `--dangerously-bypass-approvals-and-sandbox`로 Codex 샌드박스를 끈다. 후자는 외부 격리가 확실할 때만 쓴다.
+디스크 문제처럼 보이지만 `/proc/sys/user/max_user_namespaces` 값이 0이어서 비특권 사용자 네임스페이스를 못 만든 것이다. 공식 문서는 Linux와 WSL2에서 `bubblewrap`이 필요하고, 없으면 번들 헬퍼가 비특권 사용자 네임스페이스에 의존한다고 적는다.
+
+그래서 컨테이너 안이나 네임스페이스를 막아 둔 커널에서는 둘 다 실패한다. 호스트가 허용하면 `sysctl user.max_user_namespaces`를 올린다.
+
+못 올리는 환경이면 컨테이너 자체를 격리 경계로 삼고 `--dangerously-bypass-approvals-and-sandbox`로 Codex 샌드박스를 끈다. 후자는 외부 격리가 확실할 때만 쓴다.
 
 WSL은 버전에 따라 갈린다. WSL1은 리눅스 커널이 아니라 번역 계층이라 네임스페이스 계열 기능이 없어서 동작하지 않고, WSL2는 커널이 있으므로 bubblewrap 조건만 맞추면 된다. WSL1 쪽은 직접 돌려 보지 못했고 알려진 제약을 적은 것이다.
 
-**`--full-auto`가 사라졌다.** 이전 문서는 `--full-auto`를 `on-request` + `workspace-write`의 줄임으로 적었다. 0.159.3에서는 `codex exec --full-auto "hi"`가 `error: unexpected argument '--full-auto' found`로 끝난다. 공식 CLI 레퍼런스도 deprecated로 표시하고 `--sandbox workspace-write`를 쓰라고 한다. 오래된 스크립트나 CI 설정에 이 플래그가 남아 있으면 업그레이드하는 날 파이프라인이 깨진다.
+**`--full-auto`가 사라졌다.** 이전 문서는 `--full-auto`를 `on-request` + `workspace-write`의 줄임으로 적었다. 0.159.3에서는 `codex exec --full-auto "hi"`가 `error: unexpected argument '--full-auto' found`로 끝난다.
 
-승인을 건너뛰는 것 자체의 위험도 있다. `-a never`는 프롬프트가 없을 뿐 샌드박스는 유지되니 괜찮지만, `--dangerously-bypass-approvals-and-sandbox`(`--yolo`)는 둘 다 끈다. `.env`나 SSH 키가 있는 개발 머신에서 이걸 쓰면 모델이 읽은 파일 내용이 그대로 프롬프트로 나간다. 에이전트 보안 일반은 [AI Agent Security](../Concepts/AI_Agent_Security.md)와 [MCP Security](../MCP/MCP_Security.md)에서 다룬다.
+공식 CLI 레퍼런스도 deprecated로 표시하고 `--sandbox workspace-write`를 쓰라고 한다. 오래된 스크립트나 CI 설정에 이 플래그가 남아 있으면 업그레이드하는 날 파이프라인이 깨진다.
+
+승인을 건너뛰는 것 자체의 위험도 있다. `-a never`는 프롬프트가 없을 뿐 샌드박스는 유지되니 괜찮지만, `--dangerously-bypass-approvals-and-sandbox`(`--yolo`)는 둘 다 끈다.
+
+`.env`나 SSH 키가 있는 개발 머신에서 이걸 쓰면 모델이 읽은 파일 내용이 그대로 프롬프트로 나간다. 에이전트 보안 일반은 [AI Agent Security](../Concepts/AI_Agent_Security.md)와 [MCP Security](../MCP/MCP_Security.md)에서 다룬다.
 
 ---
 
@@ -245,7 +261,9 @@ Spring Boot 3.x 백엔드. 도메인별 패키지 구조.
 
 ### 6.1 서브 에이전트
 
-메인 스레드가 작업을 나눠 서브 에이전트 스레드를 띄운다. 설정 키는 `[agents]`의 `max_threads`(동시에 열 수 있는 스레드 수)와 `max_depth`(서브 에이전트가 다시 서브 에이전트를 만들 수 있는 깊이)이고, `max_depth = 1`이면 메인이 만든 자식까지만 허용한다. 두 키 이름과 정수 값은 직접 로드해서 확인했다. 기본값은 직접 확인하지 못했으니 값을 설정 파일에 명시해 두는 편이 낫다.
+메인 스레드가 작업을 나눠 서브 에이전트 스레드를 띄운다. 설정 키는 `[agents]`의 `max_threads`(동시에 열 수 있는 스레드 수)와 `max_depth`(서브 에이전트가 다시 서브 에이전트를 만들 수 있는 깊이)이고, `max_depth = 1`이면 메인이 만든 자식까지만 허용한다.
+
+두 키 이름과 정수 값은 직접 로드해서 확인했다. 기본값은 직접 확인하지 못했으니 값을 설정 파일에 명시해 두는 편이 낫다.
 
 ```mermaid
 flowchart TD
@@ -259,7 +277,9 @@ flowchart TD
     R --> M
 ```
 
-한도를 넘는 분기 요청은 생성되지 않는다. 병렬 서브 에이전트가 같은 파일을 동시에 고치면 마지막에 쓴 쪽이 이기므로, 파일 영역을 나눠서 지시하거나 worktree를 분리해야 한다. CLI에는 `--worktree`(새 관리형 Git worktree에서 세션 실행) 플래그가 있어서 병렬 작업은 이쪽으로 세션을 나누는 게 확실하다. 서브 에이전트별로 worktree가 자동 분리되는지는 확인하지 못했다. `/agent`로 서브 에이전트 스레드를 오가며 볼 수 있다.
+한도를 넘는 분기 요청은 생성되지 않는다. 병렬 서브 에이전트가 같은 파일을 동시에 고치면 마지막에 쓴 쪽이 이기므로, 파일 영역을 나눠서 지시하거나 worktree를 분리해야 한다.
+
+CLI에는 `--worktree`(새 관리형 Git worktree에서 세션 실행) 플래그가 있어서 병렬 작업은 이쪽으로 세션을 나누는 게 확실하다. 서브 에이전트별로 worktree가 자동 분리되는지는 확인하지 못했다. `/agent`로 서브 에이전트 스레드를 오가며 볼 수 있다.
 
 ### 6.2 resume과 fork
 
@@ -319,11 +339,15 @@ codex -m gpt-6.1-sol \
   -c sandbox_workspace_write.network_access=true   # 설정 값 일회성 덮어쓰기
 ```
 
-`-c key=value`는 점으로 이은 경로로 설정을 덮어쓰고 값은 TOML로 파싱된다. 설정 파일을 건드리지 않고 한 번만 네트워크를 여는 데 쓰기 좋다. `--strict-config`를 붙이면 알 수 없는 키가 있을 때 에러로 멈추는데, 키 이름을 오타 냈는데도 조용히 무시되는 것을 막아 준다. 오타 낸 키(`bogus_key_xyz`)를 넣고 `codex --strict-config doctor`를 돌리면 config 항목에 경고가 뜨는 것을 확인했다.
+`-c key=value`는 점으로 이은 경로로 설정을 덮어쓰고 값은 TOML로 파싱된다. 설정 파일을 건드리지 않고 한 번만 네트워크를 여는 데 쓰기 좋다.
+
+`--strict-config`를 붙이면 알 수 없는 키가 있을 때 에러로 멈추는데, 키 이름을 오타 냈는데도 조용히 무시되는 것을 막아 준다. 오타 낸 키(`bogus_key_xyz`)를 넣고 `codex --strict-config doctor`를 돌리면 config 항목에 경고가 뜨는 것을 확인했다.
 
 ### 7.3 슬래시 명령
 
-공식 레퍼런스가 명시한 것은 `/feedback`, `/goal`, `/init`, `/mcp`, `/plan`, `/review`, `/status`다. 이전 문서에 적었던 `/model`, `/permissions`, `/diff`, `/compact`, `/resume`, `/fork`, `/agent`, `/new`는 이번에 직접 검증하지 못했다. 세션에서 `/`를 입력하면 현재 버전이 지원하는 목록이 나오니 그쪽을 기준으로 삼는다.
+공식 레퍼런스가 명시한 것은 `/feedback`, `/goal`, `/init`, `/mcp`, `/plan`, `/review`, `/status`다. 이전 문서에 적었던 `/model`, `/permissions`, `/diff`, `/compact`, `/resume`, `/fork`, `/agent`, `/new`는 이번에 직접 검증하지 못했다.
+
+세션에서 `/`를 입력하면 현재 버전이 지원하는 목록이 나오니 그쪽을 기준으로 삼는다.
 
 ---
 
@@ -351,7 +375,9 @@ codex -m gpt-6.1-sol \
 | Business | $20/사용자/월 (연간 결제) | 표준 좌석은 Plus와 같은 한도 |
 | Enterprise, Edu | 문의 | 크레딧 기반 |
 
-Plus의 5시간당 메시지 한도는 Astra 5~45, GPT-6.1 Sol 15~160, GPT-6 Luna 350~3,000이다. 범위로 표시되는 이유는 작업 크기에 따라 소비량이 달라서다. Cloud 작업은 로컬 메시지보다 한도를 더 쓴다. 가격과 한도 모두 변동 가능하고 플랜 구성이 바뀐 적이 있으므로 결제 전에 [공식 요금 페이지](https://developers.openai.com/codex/pricing)를 다시 본다.
+Plus의 5시간당 메시지 한도는 Astra 5~45, GPT-6.1 Sol 15~160, GPT-6 Luna 350~3,000이다. 범위로 표시되는 이유는 작업 크기에 따라 소비량이 달라서다. Cloud 작업은 로컬 메시지보다 한도를 더 쓴다.
+
+가격과 한도 모두 변동 가능하고 플랜 구성이 바뀐 적이 있으므로 결제 전에 [공식 요금 페이지](https://developers.openai.com/codex/pricing)를 다시 본다.
 
 ### 8.3 API Key 과금
 
@@ -398,7 +424,9 @@ personality = "pragmatic"            # none | friendly | pragmatic
 persistence = "save-all"             # save-all | none
 ```
 
-MCP 서버(`[mcp_servers.*]`)와 커스텀 프로바이더(`[model_providers.*]`)는 이번에 값을 직접 돌려 보지 못했다. 전체 키 목록은 [설정 레퍼런스](https://developers.openai.com/codex/config-reference/)에서 확인한다. MCP 연결 시 권한 문제는 [MCP Security](../MCP/MCP_Security.md)에 정리돼 있다.
+MCP 서버(`[mcp_servers.*]`)와 커스텀 프로바이더(`[model_providers.*]`)는 이번에 값을 직접 돌려 보지 못했다.
+
+전체 키 목록은 [설정 레퍼런스](https://developers.openai.com/codex/config-reference/)에서 확인한다. MCP 연결 시 권한 문제는 [MCP Security](../MCP/MCP_Security.md)에 정리돼 있다.
 
 ---
 
@@ -411,7 +439,9 @@ codex exec -s workspace-write -a never --json "실패한 테스트를 수정해�
 
 비대화형에서는 승인 프롬프트에 답할 사람이 없다. `-a on-request`로 두면 샌드박스를 넘는 명령이 멈추거나 거부된다. `-a never`는 막힌 명령의 실패를 모델에게 바로 돌려줘서 모델이 다른 방법을 찾게 한다. 파이프라인에서는 쓰기 범위를 `-s`로 명시하고 `-a never`를 같이 쓴다. `--full-auto`는 더 이상 받지 않으므로 이전 스크립트에서 바꿔야 한다.
 
-CI에서는 인증을 API Key로 분리하고(2.2절), 러너가 컨테이너라면 3.3절의 사용자 네임스페이스 문제를 먼저 본다. 러너가 이미 일회용 격리 환경이면 샌드박스 대신 러너 격리를 경계로 삼는 설계도 가능하다. 자동화 상세는 [Claude Code Headless CI](../Claude_Code/Claude_Code_Headless_CI.md)에 같은 문제 구조가 정리돼 있고 Codex에서도 적용되는 부분이 많다.
+CI에서는 인증을 API Key로 분리하고(2.2절), 러너가 컨테이너라면 3.3절의 사용자 네임스페이스 문제를 먼저 본다. 러너가 이미 일회용 격리 환경이면 샌드박스 대신 러너 격리를 경계로 삼는 설계도 가능하다.
+
+자동화 상세는 [Claude Code Headless CI](../Claude_Code/Claude_Code_Headless_CI.md)에 같은 문제 구조가 정리돼 있고 Codex에서도 적용되는 부분이 많다.
 
 ---
 
