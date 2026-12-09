@@ -1,0 +1,4 @@
+title: SPA
+nav:
+  - index.md
+  - SPA 구조와 선택 기준: SPA_Architecture_And_Tradeoffs.md
