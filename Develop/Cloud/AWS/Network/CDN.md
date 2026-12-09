@@ -1,14 +1,16 @@
 ---
 title: AWS CloudFront — CDN & 캐싱 이해
 tags: [aws, cdn, cache, network]
-updated: 2026-10-01
+updated: 2026-12-09
 ---
 
 # AWS CloudFront
 
 CloudFront는 전 세계 POP(Point of Presence) 서버에 콘텐츠를 캐싱해 가까운 곳에서 전달하는 AWS CDN 서비스다. Cloudflare와의 제품 비교는 [Cloudflare vs CloudFront](../../Cloudflare/Cloudflare_vs_Cloud_Front.md)에 있다.
 
-CloudFront는 리전 서비스가 아니다. 배포(Distribution)를 생성하면 특정 리전에 귀속되지 않고, AWS가 운영하는 400개 이상의 엣지 로케이션 전체에 설정이 전파된다. 콘솔에서 리전 선택 없이 `us-east-1`로 고정된 것처럼 보이는 이유는 CloudFront 컨트롤플레인 자체가 us-east-1에 있어서다. 배포 ID(`E1234ABCD...`)는 리전 코드를 포함하지 않는다.
+CloudFront는 리전 서비스가 아니다. 배포(Distribution)를 생성하면 특정 리전에 귀속되지 않고, AWS가 운영하는 400개 이상의 엣지 로케이션 전체에 설정이 전파된다.
+
+콘솔에서 리전 선택 없이 `us-east-1`로 고정된 것처럼 보이는 이유는 CloudFront 컨트롤플레인 자체가 us-east-1에 있어서다. 배포 ID(`E1234ABCD...`)는 리전 코드를 포함하지 않는다.
 
 이 구조가 운영에서 의미를 갖는 상황이 두 가지 있다.
 
@@ -66,7 +68,9 @@ X-Cache: Miss from cloudfront   # 엣지 미스, 상위 계층 또는 Origin 호
 X-Cache: RefreshHit from cloudfront  # TTL 만료 후 Origin 재검증 통과 (304)
 ```
 
-`X-Cache`는 뷰어에게 보이는 엣지 시점의 결과라서 Regional Edge Cache나 Origin Shield에서 끊겼는지 Origin까지 갔는지는 구분하지 않는다. 계층별로 보려면 Access Log의 `x-edge-detailed-result-type`을 본다. Origin Shield 히트는 `OriginShieldHit`으로 따로 찍힌다. Origin 서버 로그에 요청이 얼마나 찍히는지와 엣지 `Miss` 비율이 크게 어긋나면 상위 계층이 미스를 흡수하고 있는 것이다.
+`X-Cache`는 뷰어에게 보이는 엣지 시점의 결과라서 Regional Edge Cache나 Origin Shield에서 끊겼는지 Origin까지 갔는지는 구분하지 않는다. 계층별로 보려면 Access Log의 `x-edge-detailed-result-type`을 본다. Origin Shield 히트는 `OriginShieldHit`으로 따로 찍힌다.
+
+Origin 서버 로그에 요청이 얼마나 찍히는지와 엣지 `Miss` 비율이 크게 어긋나면 상위 계층이 미스를 흡수하고 있다.
 
 ---
 
@@ -220,7 +224,11 @@ flowchart LR
     RHP --> OUT["Viewer 응답"]
 ```
 
-Cache Policy에서 캐시 키에 넣은 값은 Origin Request Policy에 적지 않아도 Origin에 전달된다. 반대로 Origin Request Policy만으로 넣은 값은 키에 반영되지 않는다. Response Headers Policy는 캐시된 객체를 바꾸지 않고 응답이 뷰어로 나갈 때 헤더를 얹는다. 히트든 미스든 같은 헤더가 붙고, 캐시 키와 Origin 요청에는 영향이 없다. 그래서 CORS 헤더를 Origin 코드에서 내리다가 Response Headers Policy로 옮겨도 히트율은 그대로다.
+Cache Policy에서 캐시 키에 넣은 값은 Origin Request Policy에 적지 않아도 Origin에 전달된다. 반대로 Origin Request Policy만으로 넣은 값은 키에 반영되지 않는다.
+
+Response Headers Policy는 캐시된 객체를 바꾸지 않고 응답이 뷰어로 나갈 때 헤더를 얹는다. 히트든 미스든 같은 헤더가 붙고, 캐시 키와 Origin 요청에는 영향이 없다.
+
+그래서 CORS 헤더를 Origin 코드에서 내리다가 Response Headers Policy로 옮겨도 히트율은 그대로다.
 
 ---
 
@@ -300,7 +308,9 @@ flowchart TB
     end
 ```
 
-키에 헤더를 넣으면 데이터 혼용은 막힌다. 대신 토큰이 사용자마다, 로그인 세션마다 다르니 사실상 모든 요청이 다른 키가 되어 히트율이 0에 가까워진다. 캐시 비용만 들고 이득은 없는 구성이라 사용자별 응답에는 키에 헤더를 넣는 방식보다 아래의 `private`·`CachingDisabled` 쪽을 쓴다. 공개 데이터만 내리는 경로와 사용자별 경로를 Path Pattern으로 분리하는 것이 먼저다.
+키에 헤더를 넣으면 데이터 혼용은 막힌다. 대신 토큰이 사용자마다, 로그인 세션마다 다르니 사실상 모든 요청이 다른 키가 되어 히트율이 0에 가까워진다.
+
+캐시 비용만 들고 이득은 없는 구성이라 사용자별 응답에는 키에 헤더를 넣는 방식보다 아래의 `private`·`CachingDisabled` 쪽을 쓴다. 공개 데이터만 내리는 경로와 사용자별 경로를 Path Pattern으로 분리하는 것이 먼저다.
 
 방어법은 두 가지다.
 
@@ -469,7 +479,9 @@ Origin Shield 추가 비용이 발생하므로 Origin 부하가 병목인 경우
 
 HTTPS를 쓰려면 ACM 인증서가 필요하다. CloudFront용 인증서는 반드시 `us-east-1` 리전에서 발급해야 한다.
 
-**왜 us-east-1인가.** TLS 핸드셰이크는 엣지 로케이션에서 발생한다. 엣지 로케이션은 특정 AWS 리전에 속하지 않는다 — 서울 엣지는 ap-northeast-2 리전 내 인프라가 아니라 AWS 글로벌 네트워크 위에 있다. CloudFront가 엣지에 인증서를 배포할 때 us-east-1 컨트롤플레인을 통해 전 세계 엣지로 밀어 넣는다. 그래서 us-east-1 ACM에서 발급한 인증서만 CloudFront가 가져갈 수 있다.
+**왜 us-east-1인가.** TLS 핸드셰이크는 엣지 로케이션에서 발생한다. 엣지 로케이션은 특정 AWS 리전에 속하지 않는다 — 서울 엣지는 ap-northeast-2 리전 내 인프라가 아니라 AWS 글로벌 네트워크 위에 있다.
+
+CloudFront는 엣지에 인증서를 배포할 때 us-east-1 컨트롤플레인에서 전 세계 엣지로 밀어 넣는다. 그래서 us-east-1 ACM에서 발급한 인증서만 CloudFront가 가져갈 수 있다.
 
 인증서가 엣지까지 가는 경로와 뷰어의 TLS 종단 위치를 아래에 그렸다. 발급 리전이 us-east-1이어야 하는 이유는 컨트롤플레인이 거기 있기 때문이고, 핸드셰이크 자체는 뷰어와 가까운 엣지에서 끝난다.
 
@@ -528,19 +540,29 @@ CloudFront는 Anycast가 아니다. `d1234abcd.cloudfront.net`을 질의하면 A
 
 ### 캐시 키는 Cache Policy로만 정해진다
 
-CloudFront에서 캐시 키를 바꾸는 방법은 Behavior에 붙은 Cache Policy를 바꾸는 것뿐이다. Origin Request Policy나 Response Headers Policy를 아무리 고쳐도 키는 안 바뀐다. Cloudflare는 Cache Rules의 Custom cache key 항목과 규칙 목록이 같은 자리에 있어서, 규칙 하나를 보면 조건과 키 구성이 함께 보인다. CloudFront는 키가 정책 리소스에 있고 Behavior가 그것을 참조하는 구조라, 키를 확인하려면 Behavior에서 정책 이름을 따라가야 한다.
+CloudFront에서 캐시 키를 바꾸는 방법은 Behavior에 붙은 Cache Policy를 바꾸는 것뿐이다.
+
+Origin Request Policy나 Response Headers Policy를 아무리 고쳐도 키는 안 바뀐다. Cloudflare는 Cache Rules의 Custom cache key 항목과 규칙 목록이 같은 자리에 있어서, 규칙 하나를 보면 조건과 키 구성이 함께 보인다.
+
+CloudFront는 키가 정책 리소스에 있고 Behavior가 그것을 참조하는 구조라, 키를 확인하려면 Behavior에서 정책 이름을 따라가야 한다.
 
 정책이 여러 Behavior에 공유되는 점도 사고 지점이다. `CachingOptimized`를 고쳐 쓸 수는 없고(관리형 정책), 커스텀 정책을 수정하면 그 정책을 붙인 모든 Behavior에 같이 반영된다. 하나만 바꾸려다 다른 경로의 키까지 바뀌어 히트율이 한꺼번에 떨어지는 경우가 있다. 경로별로 정책을 복제해서 따로 두는 편이 안전하다.
 
 ### 쿼리스트링·쿠키·헤더는 기본 캐시 키에서 빠진다
 
-Cache Policy에서 `none`으로 두면 쿼리스트링, 쿠키, 헤더가 전부 키에서 빠진다. 관리형 `CachingOptimized`가 이 상태다(`Accept-Encoding`은 압축 협상용 플래그로 따로 키에 들어간다). `?lang=ko`, `?version=2`로 응답이 달라지는 경로에 이 정책을 붙이면 모든 사용자가 먼저 캐시된 하나를 받는다. 키에서 빠진 값은 Origin Request Policy에 적어도 캐시 미스일 때만 전달될 뿐 구분 기준이 되지 못한다.
+Cache Policy에서 `none`으로 두면 쿼리스트링, 쿠키, 헤더가 전부 키에서 빠진다. 관리형 `CachingOptimized`가 이 상태다(`Accept-Encoding`은 압축 협상용 플래그로 따로 키에 들어간다). `?lang=ko`, `?version=2`로 응답이 달라지는 경로에 이 정책을 붙이면 모든 사용자가 먼저 캐시된 하나를 받는다.
 
-Cloudflare 기본 캐시 키는 호스트, 경로, 쿼리스트링을 포함하고 쿠키·헤더는 넣지 않는다. 쿼리스트링을 무시하려면 규칙을 따로 써야 한다. CloudFront는 반대로 아무것도 안 넣은 상태에서 출발해 필요한 값을 추가하는 방식이다. Cloudflare 설정을 그대로 옮긴다고 생각하고 쿼리스트링 규칙을 빼먹으면, 페이지네이션이나 검색 파라미터 응답이 전부 첫 번째 응답으로 고정된다.
+키에서 빠진 값은 Origin Request Policy에 적어도 캐시 미스일 때만 전달될 뿐 구분 기준이 되지 못한다.
+
+Cloudflare 기본 캐시 키는 호스트, 경로, 쿼리스트링을 포함하고 쿠키·헤더는 넣지 않는다. 쿼리스트링을 무시하려면 규칙을 따로 써야 한다.
+
+CloudFront는 반대로 아무것도 안 넣은 상태에서 출발해 필요한 값을 추가하는 방식이다. Cloudflare 설정을 그대로 옮긴다고 생각하고 쿼리스트링 규칙을 빼먹으면, 페이지네이션이나 검색 파라미터 응답이 전부 첫 번째 응답으로 고정된다.
 
 ### 오리진 VPC origin 연결
 
-CloudFront는 VPC origin 기능으로 프라이빗 서브넷의 ALB, NLB, EC2를 퍼블릭 IP 없이 오리진으로 쓸 수 있다. 예전에는 ALB를 퍼블릭으로 열고 보안 그룹에 CloudFront 관리형 프리픽스 리스트(`com.amazonaws.global.cloudfront.origin-facing`)를 허용한 뒤, 커스텀 헤더 값을 ALB 리스너 규칙으로 검증하는 방식을 썼다. 이 방식은 ALB의 DNS 이름을 아는 사람이 헤더만 알아내면 CloudFront를 우회할 여지가 남는다. VPC origin은 ALB 자체를 인터넷에서 안 보이게 해서 그 경로를 없앤다.
+CloudFront는 VPC origin 기능으로 프라이빗 서브넷의 ALB, NLB, EC2를 퍼블릭 IP 없이 오리진으로 쓸 수 있다. 예전에는 ALB를 퍼블릭으로 열고 보안 그룹에 CloudFront 관리형 프리픽스 리스트(`com.amazonaws.global.cloudfront.origin-facing`)를 허용한 뒤, 커스텀 헤더 값을 ALB 리스너 규칙으로 검증하는 방식을 썼다.
+
+이 방식은 ALB의 DNS 이름을 아는 사람이 헤더만 알아내면 CloudFront를 우회할 여지가 남는다. VPC origin은 ALB 자체를 인터넷에서 안 보이게 해서 그 경로를 없앤다.
 
 ```mermaid
 flowchart LR
@@ -554,7 +576,9 @@ flowchart LR
     end
 ```
 
-Cloudflare에서 같은 목적은 [Cloudflare Tunnel](../../Cloudflare/Cloudflare_Tunnel.md)이 맡는다. 방향이 반대다. Tunnel은 오리진 쪽 `cloudflared`가 바깥으로 연결을 열고, VPC origin은 CloudFront가 VPC 안쪽으로 들어온다. 그래서 Tunnel은 오리진 쪽에 프로세스를 띄우고 관리해야 하지만, VPC origin은 보안 그룹 설정이 주된 작업이다.
+Cloudflare에서 같은 목적은 [Cloudflare Tunnel](../../Cloudflare/Cloudflare_Tunnel.md)이 맡는다. 방향이 반대다. Tunnel은 오리진 쪽 `cloudflared`가 바깥으로 연결을 열고, VPC origin은 CloudFront가 VPC 안쪽으로 들어온다.
+
+그래서 Tunnel은 오리진 쪽에 프로세스를 띄우고 관리해야 하지만, VPC origin은 보안 그룹 설정이 주된 작업이다.
 
 ### Cloudflare Cache Rules와 대응되는 설정 항목
 
@@ -571,4 +595,8 @@ Cloudflare에서 같은 목적은 [Cloudflare Tunnel](../../Cloudflare/Cloudflar
 | Tiered Cache | Regional Edge Cache(자동), Origin Shield(선택) | Regional Edge Cache는 끌 수 없다 |
 | Purge | Invalidation | path 건수 단위 과금, 와일드카드는 한 레벨 |
 
-대응표에서 걸리는 건 두 번째 행이다. Cloudflare는 규칙 여러 개가 순서대로 적용돼 마지막 규칙이 앞 규칙의 설정을 덮어쓰는 방식으로 조합이 가능하다. CloudFront Behavior는 가장 먼저 매칭되는 것 하나로 끝나서, `/api/*`와 `/api/products/*`를 둘 다 만들어 두었다면 더 구체적인 패턴을 목록 위에 둬야 한다. 순서를 거꾸로 두면 `/api/*`가 먼저 잡혀서 상품 API에 `CachingDisabled`가 걸린 채로 운영되는 경우가 있다. 이 경우 히트율이 0으로 나오는데 설정은 맞아 보여서 원인을 찾는 데 시간이 걸린다.
+대응표에서 걸리는 건 두 번째 행이다. Cloudflare는 규칙 여러 개가 순서대로 적용돼 마지막 규칙이 앞 규칙의 설정을 덮어쓰는 방식으로 조합이 가능하다.
+
+CloudFront Behavior는 가장 먼저 매칭되는 것 하나로 끝나서, `/api/*`와 `/api/products/*`를 둘 다 만들어 두었다면 더 구체적인 패턴을 목록 위에 둬야 한다. 순서를 거꾸로 두면 `/api/*`가 먼저 잡혀서 상품 API에 `CachingDisabled`가 걸린 채로 운영되는 경우가 있다.
+
+이 경우 히트율이 0으로 나오는데 설정은 맞아 보여서 원인을 찾는 데 시간이 걸린다.
