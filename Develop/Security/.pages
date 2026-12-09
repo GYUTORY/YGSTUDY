@@ -60,6 +60,7 @@ nav:
     - 웹 애플리케이션 방화벽: Web_Application_Firewall.md
     - LLM API 앞의 WAF: WAF_for_LLM_API.md
     - AI 크롤러 제어: AI_Crawler_Control.md
+    - ML 기반 WAF 이상 탐지: ML_Based_WAF_Anomaly_Detection.md
     - 서버 취약점 공격 방어: Server_Attack_Defense.md
     - DNS Security: DNS_Security.md
     - Tor 유입 트래픽 대응: Tor_Traffic_Defense.md
