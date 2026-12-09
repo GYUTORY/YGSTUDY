@@ -10,9 +10,10 @@ updated: 2026-12-09
 
 # SPA 전체 보기
 
-문서 1개.
+문서 2개.
 
 ## 개요
 
 - [SPA 구조와 선택 기준](SPA_Architecture_And_Tradeoffs.md)
+- [클라이언트 라우팅과 History API](Client_Side_Routing_History_API.md)
 
