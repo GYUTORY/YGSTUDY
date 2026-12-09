@@ -1,14 +1,14 @@
 ---
 title: AWS WAF (Web Application Firewall)
 tags: [aws, security, cdn, cloud]
-updated: 2026-11-18
+updated: 2026-12-09
 ---
 
 # AWS WAF (Web Application Firewall)
 
 ## 개요
 
-WAF는 웹 애플리케이션을 보호하는 방화벽이다. HTTP/HTTPS 요청을 검사해서 악의적인 트래픽을 차단한다. SQL Injection, XSS, DDoS 공격을 방어한다. ALB, CloudFront, API Gateway 앞단에 배치한다.
+WAF는 웹 애플리케이션을 보호하는 방화벽이다. HTTP/HTTPS 요청을 검사해서 악의적인 트래픽을 차단한다. SQL Injection, XSS, DDoS 공격을 방어한다. ALB, CloudFront, API Gateway 앞단에 배치한다. 붙일 수 있는 리소스는 이 셋만이 아니고 NLB처럼 붙일 수 없는 것도 있다. 전체 목록은 [연결 가능한 리소스](#연결-가능한-리소스)에 정리했다.
 
 ### 왜 필요한가
 
@@ -90,6 +90,32 @@ Action은 네 가지다.
 - **Count**: 카운트만 (차단하지 않음, 테스트용)
 - **CAPTCHA**: 캡차 요구
 
+### 요청 평가 흐름
+
+Web ACL은 규칙을 Priority가 작은 것부터 하나씩 평가한다. Allow와 Block은 그 자리에서 평가가 끝난다. Count는 기록만 하고 다음 규칙으로 넘어간다. CAPTCHA는 유효한 토큰이 있으면 통과해서 다음 규칙으로 넘어가고, 토큰이 없거나 만료됐으면 퍼즐 응답이 나간다. 아래 흐름에서 평가가 끝나는 지점과 계속 이어지는 지점을 구분해서 본다.
+
+```mermaid
+flowchart TD
+    A["요청이 리스너에 도달"] --> B["Web ACL 평가 시작"]
+    B --> C{"다음 규칙이 있는가"}
+    C -- "없음" --> D{"Default Action"}
+    C -- "있음" --> E["Priority 낮은 규칙부터 조건 검사"]
+    E --> F{"조건 매칭"}
+    F -- "매칭 안 됨" --> C
+    F -- "매칭됨" --> G{"규칙 Action"}
+    G -- "Allow" --> H["평가 종료, 대상으로 전달"]
+    G -- "Block" --> I["평가 종료, 403 등 차단 응답"]
+    G -- "Count" --> J["메트릭에 기록"]
+    J --> C
+    G -- "CAPTCHA" --> K{"유효한 CAPTCHA 토큰"}
+    K -- "있음" --> C
+    K -- "없음" --> L["평가 종료, 퍼즐 응답"]
+    D -- "Allow" --> H
+    D -- "Block" --> I
+```
+
+Count 규칙 뒤에 Block 규칙이 있으면 같은 요청이 Count로 기록되고 Block에서 차단된다. 테스트용 Count 규칙을 Priority 앞쪽에 두면 로그에 카운트가 남았는데도 실제로는 뒤 규칙이 막는 경우가 생긴다. Count가 뜬다고 요청이 통과한다는 뜻은 아니다.
+
 ### Rule Statements
 
 규칙의 조건을 정의한다.
@@ -131,6 +157,27 @@ AWS Managed Rules에는 이런 그룹이 있다.
 
 복잡한 규칙일수록 높은 WCU를 사용한다.
 
+## 연결 가능한 리소스
+
+Web ACL은 아무 리소스에나 붙지 않는다. `create-web-acl`의 `--scope`에 따라 붙일 수 있는 대상이 갈린다.
+
+| 리소스 | Scope | 연결 방법 |
+|---|---|---|
+| ALB | REGIONAL | `associate-web-acl` |
+| API Gateway REST API stage | REGIONAL | `associate-web-acl` (stage ARN) |
+| AppSync GraphQL API | REGIONAL | `associate-web-acl` |
+| Cognito User Pool | REGIONAL | `associate-web-acl` |
+| App Runner 서비스 | REGIONAL | `associate-web-acl` |
+| Verified Access 인스턴스 | REGIONAL | `associate-web-acl` |
+| CloudFront 배포 | CLOUDFRONT (글로벌) | 배포 설정에 Web ACL ARN 지정 |
+| NLB | 연결 불가 | 해당 없음 |
+
+REGIONAL Web ACL은 리소스와 같은 리전에 만든다. 서울 리전 ALB에는 서울 리전에서 만든 Web ACL만 붙는다. CLOUDFRONT scope는 API 호출 리전을 us-east-1로 고정해야 한다. 서울 리전으로 `--scope CLOUDFRONT`를 호출하면 거부된다.
+
+API Gateway는 REST API의 stage에만 붙는다. HTTP API와 WebSocket API는 대상이 아니다. HTTP API 앞에 WAF가 필요하면 CloudFront를 앞에 두고 거기에 붙이는 방식으로 돌아간다.
+
+NLB는 L4 로드밸런서라 HTTP 요청을 파싱하지 않는다. WAF가 검사할 URL·헤더·바디가 NLB 단계에는 없어서 연결 자체가 막혀 있다. 대안 구성(CloudFront 앞단, NLB 뒤에 ALB 두기, GWLB 등)은 [NLB WAF와 ALB WAF의 차이](NLB_vs_ALB_WAF.md)에 정리했다.
+
 ## 기본 설정
 
 ### Web ACL 생성
@@ -140,8 +187,8 @@ AWS Managed Rules에는 이런 그룹이 있다.
 1. WAF & Shield 콘솔
 2. "Create web ACL" 클릭
 3. 이름 입력
-4. 리소스 타입 선택 (CloudFront, ALB, API Gateway)
-5. 리전 선택
+4. 리소스 타입 선택 (CloudFront 배포는 Global 항목, 나머지 ALB·API Gateway·AppSync·Cognito·App Runner·Verified Access는 Regional 항목)
+5. 리전 선택 (Global을 고르면 us-east-1로 고정된다)
 6. 리소스 연결
 7. 규칙 추가
 8. Default action 설정
@@ -178,6 +225,62 @@ aws wafv2 associate-web-acl \
 ```
 
 ALB로 들어오는 모든 트래픽이 WAF를 거친다.
+
+### 연결 결과 확인
+
+`associate-web-acl`은 성공해도 출력이 없다. 붙었는지는 반대 방향으로 조회해서 확인한다.
+
+```bash
+aws wafv2 get-web-acl-for-resource \
+  --resource-arn arn:aws:elasticloadbalancing:us-west-2:123456789012:loadbalancer/app/my-alb/1234567890abcdef \
+  --region us-west-2
+```
+
+연결돼 있으면 Web ACL 정보가 나오고, 없으면 `WebACL` 항목 없이 빈 결과가 나온다. 배포 스크립트 끝에 이 조회를 넣고 응답의 ARN이 기대한 값인지 비교해 두면, 다른 Web ACL이 붙어 있는 상태를 놓치지 않는다. 리소스 ARN의 리전과 `--region`이 다르면 리소스를 못 찾는다는 오류가 난다. 오류 문구만 보고 ALB 문제로 착각하기 쉬우니 리전부터 맞춰 본다.
+
+해제는 `disassociate-web-acl`을 쓴다.
+
+```bash
+aws wafv2 disassociate-web-acl \
+  --resource-arn arn:aws:elasticloadbalancing:us-west-2:123456789012:loadbalancer/app/my-alb/1234567890abcdef \
+  --region us-west-2
+```
+
+### 한 ALB에는 Web ACL이 하나만 붙는다
+
+ALB 하나에 붙는 Web ACL은 1개다. 규칙을 용도별로 Web ACL 여러 개로 나눠 겹쳐 붙이는 구성은 안 된다. 규칙을 나누고 싶으면 한 Web ACL 안에서 Priority로 구분하거나 Rule Group으로 묶는다. 이 제약 때문에 Web ACL 하나가 커지고, 그러면 WCU 한도(기본 1,500)에 먼저 부딪힌다.
+
+### 여러 ALB가 Web ACL 하나를 공유할 때
+
+반대 방향은 가능하다. Web ACL 하나를 ALB 여러 개에 붙일 수 있다. 서비스마다 같은 기본 규칙을 쓸 때 편하다. 대신 이런 점이 따라온다.
+
+- WCU는 연결된 리소스 수와 무관하다. WCU는 Web ACL이 가진 규칙의 합이라서 ALB를 몇 개 붙여도 늘지 않는다. 한도에 걸리는 원인은 항상 규칙 쪽이다.
+- 메트릭이 Web ACL·규칙 단위로 집계된다. `BlockedRequests`가 급증해도 어느 ALB로 온 요청인지는 메트릭만으로 구분되지 않는다. 구분이 필요하면 로그의 `httpSourceId`(리소스 식별자)나 `Host` 헤더로 쪼갠다.
+- 규칙 하나를 고치면 연결된 모든 ALB에 같이 나간다. 한 서비스 때문에 Count로 돌린 규칙이 다른 서비스의 규칙 동작까지 바꾼다. 서비스별로 예외가 다르면 Web ACL을 분리하는 편이 안전하다.
+- Rate-based 규칙의 한도도 Web ACL 규칙에 하나로 박혀 있다. 서비스별로 한도를 다르게 두려면 scope-down 문에 `Host` 헤더 조건을 넣거나 Web ACL을 나눈다.
+
+### 연결과 해제 후 반영 지연
+
+연결·해제·규칙 변경은 API가 성공을 돌려줘도 즉시 반영되지 않는다. 반영에는 시간이 걸리고, 길어지는 경우도 있다. 해제 직후에 요청을 보내 "아직 차단된다"고 판단하면 안 된다. 점검 작업에서 WAF를 잠시 떼는 경우에는 해제 후 몇 분 두고 확인하고, 다시 붙일 때도 그만큼 비는 구간이 있다고 가정한다.
+
+### CloudFront와 ALB에 이중으로 걸 때
+
+CloudFront에 CLOUDFRONT scope Web ACL을, 오리진 ALB에 REGIONAL Web ACL을 따로 붙일 수 있다. 두 Web ACL은 서로 다른 객체라 규칙, 메트릭, 로그가 각자 쌓인다. 요청은 CloudFront 쪽을 먼저 지나고, 거기서 차단되면 ALB까지 가지 않는다.
+
+```mermaid
+flowchart LR
+    U["클라이언트"] --> CF["CloudFront 엣지"]
+    CF --> W1{"CloudFront Web ACL<br/>CLOUDFRONT scope, us-east-1"}
+    W1 -- "Block" --> B1["엣지에서 차단<br/>ALB 로그에 안 남음"]
+    W1 -- "Allow" --> ALB["ALB 리스너"]
+    ALB --> W2{"ALB Web ACL<br/>REGIONAL scope"}
+    W2 -- "Block" --> B2["ALB에서 차단<br/>CloudFront 로그에는 응답 코드만 남음"]
+    W2 -- "Allow" --> T["타겟 그룹"]
+```
+
+어느 쪽에서 막혔는지는 응답과 로그로 가린다. 응답 헤더에 `X-Cache: Error from cloudfront`가 있고 ALB 액세스 로그에 요청이 없으면 CloudFront Web ACL에서 막힌 것이다. ALB 액세스 로그에 403이 남아 있거나 REGIONAL Web ACL 로그에 BLOCK이 있으면 ALB 쪽이다. Web ACL마다 메트릭 이름 공간이 다르니 알람도 각각 건다.
+
+두 곳에 같은 규칙을 중복해서 넣으면 WCU와 요청 비용이 두 번 나간다. 보통 IP·국가·Rate 같은 가벼운 규칙은 CloudFront에, 앱 특화 규칙과 Managed Rule Group은 ALB에 두는 식으로 나눈다. ALB 쪽 IP 기반 규칙은 CloudFront를 거치면 클라이언트 IP 대신 CloudFront 엣지 IP를 보게 되므로 `X-Forwarded-For` 기준으로 매칭하도록 설정해야 한다. 자세한 사례는 [NLB WAF와 ALB WAF의 차이](NLB_vs_ALB_WAF.md)에 있다.
 
 ## 규칙 작성
 
