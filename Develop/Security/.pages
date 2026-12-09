@@ -59,6 +59,7 @@ nav:
     - 크리덴션 스터핑: Credential_Stuffing.md
     - 웹 애플리케이션 방화벽: Web_Application_Firewall.md
     - LLM API 앞의 WAF: WAF_for_LLM_API.md
+    - AI 크롤러 제어: AI_Crawler_Control.md
     - 서버 취약점 공격 방어: Server_Attack_Defense.md
     - DNS Security: DNS_Security.md
     - Tor 유입 트래픽 대응: Tor_Traffic_Defense.md
