@@ -1,7 +1,7 @@
 ---
 title: ECS Deployment Strategies
 tags: [aws, devops, cloud]
-updated: 2026-04-20
+updated: 2026-12-09
 ---
 
 # ECS Deployment Strategies
@@ -14,7 +14,9 @@ ECS에서 배포 전략을 선택한다는 건 두 가지를 결정하는 일이
 - **CODE_DEPLOY** (Blue/Green): AWS CodeDeploy가 별도 태깃 그룹에 신버전을 띄운 뒤 리스너를 전환한다.
 - **EXTERNAL**: 외부 컨트롤러(App Mesh, Spinnaker 등)가 배포를 제어한다. 실무에서는 거의 안 쓴다.
 
-여기서 Rolling Update와 Blue/Green의 차이를 단순히 "점진적 vs 한 번에 전환"으로 외우면 안 된다. 진짜 차이는 **구버전 태스크와 신버전 태스크가 동시에 트래픽을 받는 창(window)이 얼마나 길고, 어떻게 끊기는가**에 있다. Rolling은 항상 그 창이 열려 있다가 자연스럽게 닫히고, Blue/Green은 리스너 전환 순간에 딱 끊어진다. 이 차이가 세션 처리, DB 스키마 마이그레이션, 캐시 무효화 시점을 모두 바꿔놓는다.
+여기서 Rolling Update와 Blue/Green의 차이를 단순히 "점진적 vs 한 번에 전환"으로 외우면 안 된다. 진짜 차이는 **구버전 태스크와 신버전 태스크가 동시에 트래픽을 받는 창(window)이 얼마나 길고, 어떻게 끊기는가**에 있다.
+
+Rolling은 항상 그 창이 열려 있다가 자연스럽게 닫히고, Blue/Green은 리스너 전환 순간에 딱 끊어진다. 이 차이가 세션 처리, DB 스키마 마이그레이션, 캐시 무효화 시점을 모두 바꿔놓는다.
 
 ```mermaid
 flowchart LR
@@ -43,7 +45,11 @@ flowchart LR
 | 50% | 100% | 구버전 일부 내리고 신버전 띄움 | 리소스 절약, 용량 절반으로 운영 |
 | 0% | 100% | 전부 죽이고 전부 띄움 | 개발 환경, 절대 프로덕션에서 쓰지 말 것 |
 
-프로덕션 기준으로 쓸 만한 조합은 `minimumHealthyPercent=100, maximumPercent=200`이다. 리소스 비용이 두 배로 일시 증가하는 대신 배포 중에도 원래 용량이 그대로 유지된다. Fargate는 인스턴스 관리가 없으니 이 전략을 쓰기 쉽고, EC2 Launch Type에서는 ASG 용량이 200%를 감당할 수 있는지 먼저 확인해야 한다. Capacity Provider의 managed scaling이 배포 중 용량 부족을 감지하고 인스턴스를 늘리긴 하지만, EC2 기동 시간이 1~2분 걸리기 때문에 그 사이에 `PROVISIONING` 상태로 태스크가 멈춘다.
+프로덕션 기준으로 쓸 만한 조합은 `minimumHealthyPercent=100, maximumPercent=200`이다. 리소스 비용이 두 배로 일시 증가하는 대신 배포 중에도 원래 용량이 그대로 유지된다.
+
+Fargate는 인스턴스 관리가 없으니 이 조합을 쓰기 쉽다. EC2 Launch Type에서는 ASG 용량이 200%를 감당할 수 있는지 먼저 확인해야 한다.
+
+Capacity Provider의 managed scaling이 배포 중 용량 부족을 감지하고 인스턴스를 늘리긴 하지만, EC2 기동 시간이 1~2분 걸리기 때문에 그 사이에 `PROVISIONING` 상태로 태스크가 멈춘다.
 
 ### 실제 배포 진행 순서
 
@@ -74,7 +80,9 @@ Rolling Update 한 사이클의 흐름은 이렇다.
 
 - **DB 마이그레이션과 동시 실행하면 안 된다.** 구버전과 신버전이 같은 DB 스키마를 서로 다른 기대로 접근하는 시간이 생긴다. 스키마 변경은 항상 **backward-compatible**로 두 번에 나눠라. 컬럼 추가는 먼저 배포하고, 컬럼 삭제는 신버전 완전 배포 후 다음 릴리즈에서 한다.
 - **캐시 키에 버전이 포함되지 않으면** 구버전이 신버전 포맷의 캐시 데이터를 읽고 역직렬화 실패가 터진다. Spring Session이나 Redis 캐시 모두 해당된다.
-- **ALB Health Check 경로가 깊으면** 배포 중에 일시적으로 실패한 걸 HEALTHY로 오판할 수 있다. 예를 들어 Health Check가 DB 연결 검사까지 하는데 DB가 순간 느려지면 구버전 태스크가 대량으로 UNHEALTHY 처리되고, ECS가 그 빈자리를 신버전으로 채우느라 배포가 이상하게 빨라진다. Health Check 엔드포인트는 액추에이터의 liveness 수준(프로세스 기동 여부)만 확인하고, 의존성은 readiness 쪽으로 분리하는 게 안전하다.
+- **ALB Health Check 경로가 깊으면** 배포 중에 일시적으로 실패한 걸 HEALTHY로 오판할 수 있다. 예를 들어 Health Check가 DB 연결 검사까지 하는데 DB가 순간 느려지면 구버전 태스크가 대량으로 UNHEALTHY 처리되고, ECS가 그 빈자리를 신버전으로 채우느라 배포가 이상하게 빨라진다.
+
+    Health Check 엔드포인트는 액추에이터의 liveness 수준(프로세스 기동 여부)만 확인하고, 의존성은 readiness 쪽으로 분리하는 게 안전하다.
 
 ## Blue/Green 배포 (CodeDeploy 연동)
 
@@ -89,9 +97,13 @@ Blue/Green을 쓰려면 ECS 바깥에서 준비해야 할 게 여럿이다.
 - **CodeDeploy Deployment Group**. 클러스터/서비스, 두 Target Group, 두 리스너 ARN, Deployment Config를 묶어둔다.
 - **IAM Role**: CodeDeploy가 ECS와 ELB를 조작할 권한(`AWSCodeDeployRoleForECS`).
 
-ECS 서비스의 `deploymentController.type`을 `CODE_DEPLOY`로 지정하면 그 순간부터 ECS는 `UpdateService`로 태스크 정의를 바꿀 수 없게 된다. 배포는 반드시 CodeDeploy의 `CreateDeployment` API를 통해야 한다. 이 제약을 모르고 기존 CI/CD 파이프라인에서 `aws ecs update-service --task-definition ...`을 호출하면 `InvalidParameterException: Unable to update task definition on services with a CODE_DEPLOY deployment controller` 에러가 뜬다.
+ECS 서비스의 `deploymentController.type`을 `CODE_DEPLOY`로 지정하면 그 순간부터 ECS는 `UpdateService`로 태스크 정의를 바꿀 수 없게 된다. 배포는 반드시 CodeDeploy의 `CreateDeployment` API로 해야 한다.
+
+이 제약을 모르고 기존 CI/CD 파이프라인에서 `aws ecs update-service --task-definition ...`을 호출하면 `InvalidParameterException: Unable to update task definition on services with a CODE_DEPLOY deployment controller` 에러가 뜬다.
 
 ### 배포 진행 단계
+
+아래 도식은 CodeDeploy가 Green 태스크를 먼저 띄우고, 헬스체크가 통과하면 프로덕션 리스너를 Green으로 옮긴 뒤 Blue를 제거하는 순서를 보여준다.
 
 ```mermaid
 sequenceDiagram
@@ -113,7 +125,7 @@ sequenceDiagram
     ECS->>BTG: Blue 태스크 deregister
 ```
 
-내부적으로는 `INSTALL → ALLOW_TRAFFIC → BEFORE_BLOCK_TRAFFIC → TERMINATE`의 라이프사이클을 가진다. 여기에 훅(Hook)을 걸면 Lambda를 호출해서 커스텀 검증을 수행할 수 있다. 훅 지점은 다음과 같다.
+내부적으로는 `INSTALL → ALLOW_TRAFFIC → BEFORE_BLOCK_TRAFFIC → TERMINATE` 라이프사이클로 진행된다. 여기에 훅(Hook)을 걸면 Lambda를 호출해서 커스텀 검증을 수행할 수 있다. 훅 지점은 아래 다섯 곳이다.
 
 - `BeforeInstall`: Green 태스크 기동 전
 - `AfterInstall`: Green 태스크 기동 후, 트래픽 전환 전 (smoke test를 여기서 실행)
@@ -175,7 +187,9 @@ aws deploy create-deployment \
   }'
 ```
 
-`terminationWaitTimeInMinutes`는 배포 성공 후 Blue 태스크를 얼마나 더 유지할지를 정한다. 기본 0으로 두면 전환 즉시 Blue가 죽는데, 이러면 수동 롤백 여지가 사라진다. 보통 5분 정도 주고, 그 사이에 지표가 이상하면 CodeDeploy 콘솔에서 "Stop and rollback deployment"를 눌러 Blue로 되돌릴 수 있다. 5분이 지나 Blue가 terminate되면 그 이후 롤백은 "신버전을 다시 구버전으로 배포"하는 새 배포여야 한다.
+`terminationWaitTimeInMinutes`는 배포 성공 후 Blue 태스크를 얼마나 더 유지할지를 정한다. 기본 0으로 두면 전환 즉시 Blue가 죽는데, 이러면 수동 롤백 여지가 사라진다.
+
+보통 5분 정도 주고, 그 사이에 지표가 이상하면 CodeDeploy 콘솔에서 "Stop and rollback deployment"를 눌러 Blue로 되돌릴 수 있다. 5분이 지나 Blue가 terminate되면 그 이후 롤백은 "신버전을 다시 구버전으로 배포"하는 새 배포여야 한다.
 
 ## Deployment Circuit Breaker
 
@@ -204,7 +218,7 @@ ECS가 배포 중에 **연속으로 실패한 태스크 개수**를 카운트하
 - 이미지 pull 실패
 - `essential: true` 컨테이너가 예상치 못하게 종료
 
-`rollback: true`면 실패 감지 시 직전 성공 배포의 태스크 정의로 자동 롤백된다. `rollback: false`면 배포만 실패 처리되고 현 상태에서 멈춘다(운영 중인 구버전은 그대로). Circuit Breaker는 **Rolling Update 전용**이다. Blue/Green은 CodeDeploy가 독자적인 알람 기반 롤백을 가진다.
+`rollback: true`면 실패 감지 시 직전 성공 배포의 태스크 정의로 자동 롤백된다. `rollback: false`면 배포만 실패 처리되고 현 상태에서 멈춘다(운영 중인 구버전은 그대로). Circuit Breaker는 **Rolling Update 전용**이다. Blue/Green은 CodeDeploy에 독자적인 알람 기반 롤백이 있다.
 
 ### Circuit Breaker가 못 잡는 상황
 
@@ -265,7 +279,7 @@ sequenceDiagram
 
 ### 해결 방법
 
-stopTimeout을 Connection Draining과 맞춰라. Connection Draining이 300초면 stopTimeout도 최소 120~180초는 줘야 한다. 단 Fargate는 stopTimeout의 최댓값이 **120초**로 고정이라 그 이상 못 준다. EC2 Launch Type은 에이전트 설정(`ECS_CONTAINER_STOP_TIMEOUT`)을 통해 기본값을 늘릴 수 있다.
+stopTimeout을 Connection Draining과 맞춰라. Connection Draining이 300초면 stopTimeout도 최소 120~180초는 줘야 한다. 단 Fargate는 stopTimeout의 최댓값이 **120초**로 고정이라 그 이상 못 준다. EC2 Launch Type은 에이전트 설정(`ECS_CONTAINER_STOP_TIMEOUT`)으로 기본값을 늘릴 수 있다.
 
 앱 쪽에서도 SIGTERM을 받았을 때 해야 할 일이 있다.
 
@@ -274,15 +288,21 @@ stopTimeout을 Connection Draining과 맞춰라. Connection Draining이 300초�
 3. DB 커넥션 풀, Redis 커넥션 등 graceful close.
 4. 로그 flush.
 
-Spring Boot 2.3+는 `server.shutdown=graceful`과 `spring.lifecycle.timeout-per-shutdown-phase=60s`로 이걸 자동화한다. Node.js Express는 직접 `process.on('SIGTERM', ...)`로 `server.close()`를 호출하고 끝날 때까지 대기하는 코드를 넣어야 한다. 이게 없으면 SIGTERM을 무시하고 30초 뒤 SIGKILL로 끊기기 때문에 진행 중이던 요청이 전부 깨진다.
+Spring Boot 2.3+는 `server.shutdown=graceful`과 `spring.lifecycle.timeout-per-shutdown-phase=60s`로 이걸 자동화한다. Node.js Express는 직접 `process.on('SIGTERM', ...)`로 `server.close()`를 호출하고 끝날 때까지 대기하는 코드를 넣어야 한다.
+
+이게 없으면 SIGTERM을 무시하고 30초 뒤 SIGKILL로 끊기기 때문에 진행 중이던 요청이 전부 깨진다.
 
 ### ALB Deregistration Delay 줄이기
 
-역으로, "draining이 너무 오래 걸려서 배포가 5분씩 걸린다"는 불만도 많다. Target Group 속성 `deregistration_delay.timeout_seconds`를 30~60초로 줄이면 배포 속도는 빨라진다. 단 그 시간 안에 끝나지 않는 장기 요청(파일 업로드, 리포트 생성)이 있다면 502가 난다. 이런 서비스는 아예 별도 서비스로 분리하고 배포 전략도 다르게 가져가는 게 낫다.
+역으로, "draining이 너무 오래 걸려서 배포가 5분씩 걸린다"는 불만도 많다. Target Group 속성 `deregistration_delay.timeout_seconds`를 30~60초로 줄이면 배포 속도는 빨라진다.
+
+단 그 시간 안에 끝나지 않는 장기 요청(파일 업로드, 리포트 생성)이 있다면 502가 난다. 이런 서비스는 아예 별도 서비스로 분리하고 배포 전략도 다르게 가져가는 게 낫다.
 
 ### WebSocket과 HTTP/2 Keep-Alive
 
-WebSocket 연결은 deregister 후에도 끊기지 않는다. ALB가 연결을 유지하는 동안 클라이언트가 해당 태스크에 붙어 있게 된다. 태스크가 SIGKILL로 죽으면 WebSocket은 강제 종료되어 클라이언트 쪽에서 재연결 폭풍이 생긴다. WebSocket을 쓰는 서비스는 stopTimeout을 최대로 잡고(Fargate 120초), 앱에서 SIGTERM 수신 시 기존 WebSocket에 graceful close 프레임을 보내 클라이언트가 다른 태스크로 붙게 유도해야 한다.
+WebSocket 연결은 deregister 후에도 끊기지 않는다. ALB가 연결을 유지하는 동안 클라이언트가 해당 태스크에 붙어 있게 된다.
+
+태스크가 SIGKILL로 죽으면 WebSocket은 강제 종료되어 클라이언트 쪽에서 재연결 폭풍이 생긴다. WebSocket을 쓰는 서비스는 stopTimeout을 최대로 잡고(Fargate 120초), 앱에서 SIGTERM 수신 시 기존 WebSocket에 graceful close 프레임을 보내 클라이언트가 다른 태스크로 붙게 유도해야 한다.
 
 ## Production 배포 전략 선택 기준
 
@@ -294,7 +314,9 @@ WebSocket 연결은 deregister 후에도 끊기지 않는다. ALB가 연결을 �
 
 **2. 인프라 비용 2배 여력이 있는가?**
 
-Blue/Green은 배포 기간 동안 Blue와 Green이 공존한다. desiredCount가 100인 서비스를 Blue/Green으로 배포하면 잠시 200 태스크 분의 비용이 나간다. Rolling도 `maximumPercent=200`이면 비슷하지만, Rolling은 태스크 단위 교체라 최대치에 도달하는 시간이 짧다. Blue/Green Linear 30분짜리는 대부분 시간이 100~200 사이에 머문다.
+Blue/Green은 배포 기간 동안 Blue와 Green이 공존한다. desiredCount가 100인 서비스를 Blue/Green으로 배포하면 잠시 200 태스크 분의 비용이 나간다. Rolling도 `maximumPercent=200`이면 비슷하지만, Rolling은 태스크 단위 교체라 최대치에 도달하는 시간이 짧다.
+
+Blue/Green Linear 30분짜리는 대부분 시간이 100~200 사이에 머문다.
 
 **3. 트래픽이 얼마나 큰가?**
 
