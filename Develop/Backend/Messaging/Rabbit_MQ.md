@@ -1,7 +1,7 @@
 ---
 title: RabbitMQ 심화
 tags: [messaging, backend, aws]
-updated: 2026-10-19
+updated: 2026-12-09
 ---
 
 # RabbitMQ 심화
@@ -65,7 +65,7 @@ const connection = await amqplib.connect('amqp://localhost');
 const channel = await connection.createConfirmChannel(); // confirm 채널 생성
 ```
 
-`createConfirmChannel()`을 사용하면 해당 Channel에서 발행하는 모든 메시지에 대해 브로커가 ack/nack을 보낸다.
+`createConfirmChannel()`을 사용하면 해당 Channel에서 발행하는 모든 메시지마다 브로커가 ack/nack을 보낸다.
 
 ### 3가지 확인 방식
 
@@ -277,7 +277,11 @@ flowchart TD
 
 `LIM`에서 `ready`로 돌아가는 화살표가 무한 루프의 원인이다. 쿼럼 큐에서는 `x-delivery-limit`이 그 루프를 끊는다. 이 판정에 기대지 않는 경우에는 앞에서 말한 대로 재시도 횟수를 직접 세야 한다.
 
-4.0.9 쿼럼 큐에서 `x-delivery-limit: 2`, DLX 지정, 매번 `requeue=true`로 reject하는 조건으로 돌려봤다. 전달은 총 3번 일어났다. 최초 전달 1번에 재전달 2번이고, 네 번째 get은 빈 결과였다. DLQ에 들어온 메시지의 `x-death`는 `reason: delivery_limit`이었다. 아래 DLX 절에서 다루는 `rejected`, `expired`, `maxlen`에 이 값이 하나 더 있다.
+4.0.9 쿼럼 큐에서 `x-delivery-limit: 2`, DLX 지정, 매번 `requeue=true`로 reject하는 조건으로 돌려봤다. 전달은 총 3번 일어났다.
+
+최초 전달 1번에 재전달 2번이고, 네 번째 get은 빈 결과였다. DLQ에 들어온 메시지의 `x-death`는 `reason: delivery_limit`이었다.
+
+아래 DLX 절에서 다루는 `rejected`, `expired`, `maxlen`에 이 값이 하나 더 있다.
 
 ### Prefetch Count
 
@@ -383,7 +387,11 @@ export class ChannelPoolService {
 
 ### Quorum Queue vs Classic Mirrored Queue
 
-RabbitMQ 3.8부터 Quorum Queue가 도입됐다. Classic Mirrored Queue는 3.13.7에서 `rabbitmqctl list_deprecated_features`에 `classic_queue_mirroring`이 `permitted_by_default`로 올라 있고, 4.0.9에서는 같은 항목이 `removed`다. 4.0.9에 `ha-mode` 정책을 걸면 `are not recognised policy settings`로 400이 돌아온다. 3.13에서 잘 돌던 정책 스크립트가 4.0 업그레이드 때 그대로 실패한다는 뜻이다. 신규 시스템은 Quorum Queue를 써야 한다.
+RabbitMQ 3.8부터 Quorum Queue가 도입됐다. Classic Mirrored Queue는 3.13.7에서 `rabbitmqctl list_deprecated_features`에 `classic_queue_mirroring`이 `permitted_by_default`로 올라 있고, 4.0.9에서는 같은 항목이 `removed`다.
+
+4.0.9에 `ha-mode` 정책을 걸면 `are not recognised policy settings`로 400이 돌아온다. 3.13에서 잘 돌던 정책 스크립트가 4.0 업그레이드 때 그대로 실패한다.
+
+신규 시스템은 Quorum Queue를 써야 한다.
 
 두 방식은 리더가 죽었을 때 새 리더를 정하는 방식이 다르다. 아래 도식은 3노드 클러스터에서 노드 1이 리더(마스터)일 때를 기준으로 그렸다.
 
@@ -408,7 +416,11 @@ flowchart LR
 
 왼쪽은 마스터가 죽으면 살아 있는 미러 중에서 승격시킨다. 오른쪽은 투표다. 과반수가 모이지 않으면 리더가 뽑히지 않는다. 3.13.7 3노드 클러스터에 `ha-mode: all`, `ha-sync-mode: automatic` 정책을 걸고 마스터 노드(노드 1)를 내리자 동기화된 미러였던 노드 3이 마스터가 됐고, 노드 2는 그대로 미러로 남았다.
 
-4.0.9 3노드 클러스터에서 쿼럼 큐를 선언하면 `x-quorum-initial-group-size`를 주지 않아도 멤버 3개(리더 1, 팔로워 2)로 만들어졌다. 리더 노드를 내리면 남은 두 노드 중 하나가 새 리더가 됐다. `rabbitmq-queues quorum_status`에서 내려간 노드는 `{nodedown,...}`으로 보이고, 리더 선출을 거치면서 Term이 1에서 4로 올라갔다. 노드를 하나 더 내려 한 대만 남기면 그 노드는 `leader`가 되지 못하고 `pre_vote`에 머물렀다. 과반수(3대 중 2대)를 채우지 못하면 투표가 끝나지 않는다.
+4.0.9 3노드 클러스터에서 쿼럼 큐를 선언하면 `x-quorum-initial-group-size`를 주지 않아도 멤버 3개(리더 1, 팔로워 2)로 만들어졌다. 리더 노드를 내리면 남은 두 노드 중 하나가 새 리더가 됐다.
+
+`rabbitmq-queues quorum_status`에서 내려간 노드는 `{nodedown,...}`으로 보이고, 리더 선출을 거치면서 Term이 1에서 4로 올라갔다.
+
+노드를 하나 더 내려 한 대만 남기면 그 노드는 `leader`가 되지 못하고 `pre_vote`에 머물렀다. 과반수(3대 중 2대)를 채우지 못하면 투표가 끝나지 않는다.
 
 | 항목 | Classic Mirrored Queue | Quorum Queue |
 |------|----------------------|--------------|
@@ -421,7 +433,7 @@ flowchart LR
 | `exclusive`, non-durable | 가능 | 선언 거부 (3.13.7, 4.0.9) |
 | 4.0 이후 | 제거됨 | 복제 큐의 유일한 선택지 |
 
-**Quorum Queue 선언:**
+선언할 때 `x-queue-type: quorum`을 지정한다.
 
 ```typescript
 import * as amqplib from 'amqplib';
@@ -439,7 +451,7 @@ async function declareQuorumQueue(channel: amqplib.Channel): Promise<void> {
 
 `x-quorum-initial-group-size`는 클러스터 노드 수 이하로 설정해야 한다. 3노드 클러스터면 3이 적당하다. 5노드 클러스터에서 5로 설정하면 모든 노드에 복제되지만 쓰기 성능이 떨어진다.
 
-**Quorum Queue에서 주의할 점:**
+Quorum Queue에는 제약이 있다.
 
 - `exclusive`, `non-durable` 옵션은 쓸 수 없다. 항상 durable이다.
 - 메시지가 requeue되면 원래 순서가 보장되지 않는다. 순서가 중요한 처리에서 nack+requeue를 쓸 때 주의해야 한다.
@@ -476,7 +488,9 @@ await channel.assertQueue('my.lazy.queue', {
 - Memory Alarm이 자주 발생하는 환경
 - 처리량보다 안정성이 중요한 경우
 
-쿼럼 큐에는 `x-queue-mode: lazy`를 줄 수 없다. 3.13.7과 4.0.9 모두 `invalid arg 'x-queue-mode' ... of queue type rabbit_quorum_queue`로 선언이 거부된다. 쿼럼 큐를 쓰는 곳에서 기존 클래식 큐 선언 코드를 복사해 오면서 이 인자를 같이 끌고 오면 여기서 걸린다. Classic 큐 선언은 4.0.9에서도 받아들여졌지만, 4.0에서 이 인자가 실제로 동작을 바꾸는지는 확인하지 않았다.
+쿼럼 큐에는 `x-queue-mode: lazy`를 줄 수 없다. 3.13.7과 4.0.9 모두 `invalid arg 'x-queue-mode' ... of queue type rabbit_quorum_queue`로 선언이 거부된다.
+
+쿼럼 큐를 쓰는 곳에서 기존 클래식 큐 선언 코드를 복사해 오면서 이 인자를 같이 끌고 오면 여기서 걸린다. Classic 큐 선언은 4.0.9에서도 받아들여졌지만, 4.0에서 이 인자가 실제로 동작을 바꾸는지는 확인하지 않았다.
 
 ### Priority Queue
 
@@ -578,7 +592,7 @@ rabbitmq-plugins enable rabbitmq_shovel
 rabbitmq-plugins enable rabbitmq_shovel_management  # Management UI 연동
 ```
 
-**Dynamic Shovel (API로 설정):**
+Dynamic Shovel은 `rabbitmqctl set_parameter`로 설정한다.
 
 ```bash
 rabbitmqctl set_parameter shovel my-shovel \
@@ -615,7 +629,7 @@ rabbitmqctl set_policy federate-me "^federated\." \
   '{"federation-upstream-set": "all"}' --apply-to exchanges
 ```
 
-**Shovel vs Federation 선택 기준:**
+Shovel과 Federation 중 무엇을 쓸지는 전달 방식으로 가른다.
 
 - 단순히 한쪽에서 다른 쪽으로 메시지를 옮기는 거면 Shovel
 - 여러 데이터센터의 exchange를 논리적으로 합치고 싶으면 Federation
@@ -650,20 +664,20 @@ rabbitmq-plugins enable rabbitmq_management
 
 ### 주요 메트릭
 
-**큐 레벨:**
+큐 단위로는 세 가지를 본다.
 
 - `messages_ready`: Consumer에게 전달 가능한 메시지 수. 계속 증가하면 Consumer가 부족하다는 뜻.
 - `messages_unacknowledged`: Consumer에게 전달됐지만 아직 ack 안 된 메시지 수. 이 값이 prefetch와 같으면 Consumer가 처리 한계에 도달한 것.
 - `message_bytes`: 큐가 점유하는 메모리/디스크 크기.
 
-**노드 레벨:**
+노드 단위로는 메모리, 디스크, 파일 디스크립터, 소켓을 본다.
 
 - `mem_used` / `mem_limit`: 메모리 사용량과 임계값.
 - `disk_free` / `disk_free_limit`: 디스크 여유 공간.
 - `fd_used` / `fd_total`: 파일 디스크립터 사용량. 고갈되면 새 연결을 못 받는다.
 - `sockets_used` / `sockets_total`: 소켓 사용량.
 
-**Connection/Channel 레벨:**
+Connection과 Channel 단위로는 두 가지를 본다.
 
 - `state`: running, blocking, blocked, flow 등. blocked나 flow가 보이면 문제.
 - `channels`: Connection당 Channel 수. 비정상적으로 많으면 Channel leak을 의심.
