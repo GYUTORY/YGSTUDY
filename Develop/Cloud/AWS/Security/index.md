@@ -3,6 +3,7 @@ title: AWS · Security 전체 보기
 tags: []
 hide:
   - toc
+updated: 2026-12-09
 ---
 
 <!-- AUTO-SECTION-INDEX: tools/section_index.py 가 빌드마다 다시 만든다. 직접 고치지 말 것. -->
@@ -11,7 +12,7 @@ hide:
 
 IAM·KMS·WAF·GuardDuty 등 AWS 보안 서비스.
 
-문서 16개.
+문서 17개.
 
 ## 자격 증명과 권한
 
@@ -30,6 +31,7 @@ IAM·KMS·WAF·GuardDuty 등 AWS 보안 서비스.
 ## 위협 탐지와 방어
 
 - [Shield](Shield.md)
+- [Shield Advanced 운영](Shield_Advanced_Operations.md)
 - [GuardDuty](Guard_Duty.md)
 - [Inspector](Inspector.md)
 - [Security Hub](Security_Hub.md)

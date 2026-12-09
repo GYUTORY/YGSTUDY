@@ -10,7 +10,7 @@ updated: 2026-12-09
 
 # AWS 전체 보기
 
-문서 204개.
+문서 205개.
 
 ## AI
 
@@ -227,6 +227,7 @@ updated: 2026-12-09
 - [AWS WAF 고급 규칙 운영 (CAPTCHA·라벨 체이닝·JSON 검사·Firewall Manager)](Security/WAF_Advanced_Rules.md)
 - [AWS 보안 서비스 통합 아키텍처](Security/Basic.md)
 - [Secrets Manager vs KMS — 뭘 써야 하나](Security/Secrets_Manager_vs_KMS.md)
+- [Shield Advanced 구독 이후 운영](Security/Shield_Advanced_Operations.md)
 
 ## Storage
 
