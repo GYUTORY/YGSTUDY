@@ -12,7 +12,7 @@ updated: 2026-12-09
 
 IAM·KMS·WAF·GuardDuty 등 AWS 보안 서비스.
 
-문서 18개.
+문서 19개.
 
 ## 자격 증명과 권한
 
@@ -42,5 +42,6 @@ IAM·KMS·WAF·GuardDuty 등 AWS 보안 서비스.
 - [AWS WAF Bot Control과 봇 방어](WAF_Bot_Control.md)
 - [AWS WAF 고급 규칙 운영 (CAPTCHA·라벨 체이닝·JSON 검사·Firewall Manager)](WAF_Advanced_Rules.md)
 - [AWS 보안 서비스 통합 아키텍처](Basic.md)
+- [NLB WAF와 ALB WAF의 차이](NLB_vs_ALB_WAF.md)
 - [Shield Advanced L7 자동 완화](Shield_Automatic_Application_Layer_Mitigation.md)
 
