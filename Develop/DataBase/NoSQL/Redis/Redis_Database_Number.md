@@ -1,7 +1,7 @@
 ---
 title: Redis 논리 DB 번호
 tags: [redis, nosql, database, cache, backend]
-updated: 2026-11-05
+updated: 2026-12-10
 ---
 
 # Redis 논리 DB 번호
@@ -10,7 +10,9 @@ Redis 에는 `SELECT 0` 부터 `SELECT 15` 까지 번호가 붙은 키 공간이
 
 "세션은 0번, 캐시는 1번" 식으로 나눠 쓰는 설정은 처음엔 깔끔해 보이고 대부분 별 탈 없이 굴러간다. 탈이 나는 건 캐시 쪽에서 메모리가 차거나, 누가 `FLUSHALL` 을 치거나, 클러스터로 옮기려 할 때다. 이 문서는 그 지점들을 로컬에서 재현한 결과를 중심으로 정리한다.
 
-실험 환경은 로컬 Redis 6.0.16, Docker `redis:8`(`redis_version` 8.10.3), Docker `valkey/valkey:9`(`valkey_version` 9.1.3)이다. 버전 차이가 나는 부분은 따로 표시했다. 클라이언트는 redis-py 8.1.0, ioredis 6.0.0, Jedis 5.2.0, Lettuce 6.4.0, Spring Data Redis 3.4.0 으로 돌렸다.
+실험 환경은 로컬 Redis 6.0.16, Docker `redis:8`(`redis_version` 8.10.3), Docker `valkey/valkey:9`(`valkey_version` 9.1.3)이다. 버전 차이가 나는 부분은 따로 표시했다.
+
+클라이언트는 redis-py 8.1.0, ioredis 6.0.0, Jedis 5.2.0, Lettuce 6.4.0, Spring Data Redis 3.4.0 으로 돌렸다.
 
 ## 한 프로세스 안의 번호 붙은 키 공간
 
@@ -66,7 +68,9 @@ db1:keys=2,expires=0,avg_ttl=0
 db5:keys=1,expires=0,avg_ttl=0
 ```
 
-키가 하나라도 있는 DB 만 한 줄씩 나온다. `db2` 가 없다는 건 비어 있다는 뜻이다. `keys` 는 전체 키 수, `expires` 는 그중 TTL 이 걸린 키 수, `avg_ttl` 은 TTL 이 걸린 키의 평균 잔여 시간(밀리초)이다. `EXPIRE` 를 건 직후에 보면 `expires=1,avg_ttl=0` 으로 나왔다. `avg_ttl` 은 서버가 만료 키를 훑으면서 갱신하는 값이라 방금 건 TTL 은 반영이 늦다.
+키가 하나라도 있는 DB 만 한 줄씩 나온다. `db2` 가 없다는 건 비어 있다는 뜻이다. `keys` 는 전체 키 수, `expires` 는 그중 TTL 이 걸린 키 수, `avg_ttl` 은 TTL 이 걸린 키의 평균 잔여 시간(밀리초)이다.
+
+`EXPIRE` 를 건 직후에 보면 `expires=1,avg_ttl=0` 으로 나왔다. `avg_ttl` 은 서버가 만료 키를 훑으면서 갱신하는 값이라 방금 건 TTL 은 반영이 늦다.
 
 버전에 따라 줄 끝에 필드가 늘어난다. Redis 8 은 `subexpiry=0`(필드 단위 만료를 가진 키 수), Valkey 9 는 `keys_with_volatile_items=0` 이 붙는다. 모니터링에서 이 줄을 정규식으로 파싱한다면 뒤에 필드가 더 붙어도 깨지지 않게 짜야 한다.
 
@@ -124,7 +128,9 @@ $ redis-cli GET session:1
 (nil)
 ```
 
-`evicted_keys` 3371 은 캐시 3321개와 세션 50개의 합이다. DB 0 에는 한 번도 쓰지 않았는데 세션이 전부 사라졌다. 캐시 DB 는 가득 차는 게 정상 상태인 경우가 많아서, 같은 인스턴스에 세션을 두면 세션이 캐시의 LRU 후보로 들어간다. 정책을 `volatile-lru` 로 바꾸면 TTL 이 없는 키는 후보에서 빠지지만, TTL 이 걸린 세션은 이 정책에서도 그대로 후보다.
+`evicted_keys` 3371 은 캐시 3321개와 세션 50개의 합이다. DB 0 에는 한 번도 쓰지 않았는데 세션이 전부 사라졌다.
+
+캐시 DB 는 가득 차는 게 정상 상태인 경우가 많아서, 같은 인스턴스에 세션을 두면 세션이 캐시의 LRU 후보로 들어간다. 정책을 `volatile-lru` 로 바꾸면 TTL 이 없는 키는 후보에서 빠지지만, TTL 이 걸린 세션은 이 정책에서도 그대로 후보다.
 
 ### DB 1 의 KEYS 한 번이 DB 0 의 GET 을 4초 막는다
 
@@ -142,11 +148,15 @@ $ redis-cli SLOWLOG GET 1
       2) "*"
 ```
 
-`KEYS` 가 서버에서 4.3초를 쓰는 동안 DB 0 의 `GET` 한 건이 최대 4.4초 걸렸다. 평소엔 서브밀리초인 세션 조회가 이 시간 동안 줄을 서 있는 것이다. 이건 `KEYS` 만의 문제가 아니다. 큰 해시에 `HGETALL`, 큰 집합에 `SMEMBERS`, 수십만 건 `DEL` 도 같은 식으로 뒤 요청을 막는다. "캐시는 DB 1 이니까 거기서 뭘 해도 세션은 안전하다"는 믿음이 이 사고의 출발점이다.
+`KEYS` 가 서버에서 4.3초를 쓰는 동안 DB 0 의 `GET` 한 건이 최대 4.4초 걸렸다. 평소엔 서브밀리초인 세션 조회가 이 시간 동안 줄을 서 있는 것이다.
+
+이건 `KEYS` 만의 문제가 아니다. 큰 해시에 `HGETALL`, 큰 집합에 `SMEMBERS`, 수십만 건 `DEL` 도 같은 식으로 뒤 요청을 막는다. "캐시는 DB 1 이니까 거기서 뭘 해도 세션은 안전하다"는 믿음이 이 사고의 출발점이다.
 
 ### 영속화와 복제도 DB 단위가 아니다
 
-`SAVE` 로 만든 `dump.rdb` 에는 모든 DB 가 한 파일로 들어간다. 재시작 뒤에 `INFO keyspace` 는 저장 전과 같은 `db0`, `db1`, `db5` 를 보여줬다. DB 하나만 복원하는 방법은 없다. AOF 도 파일 하나이고, 복제도 마찬가지다. 마스터에 `db0`, `db1`, `db5` 를 만들어 두고 replica 를 붙이면 replica 의 `INFO keyspace` 에 같은 세 줄이 나온다.
+`SAVE` 로 만든 `dump.rdb` 에는 모든 DB 가 한 파일로 들어간다. 재시작 뒤에 `INFO keyspace` 는 저장 전과 같은 `db0`, `db1`, `db5` 를 보여줬다. DB 하나만 복원하는 방법은 없다.
+
+AOF 도 파일 하나이고, 복제도 마찬가지다. 마스터에 `db0`, `db1`, `db5` 를 만들어 두고 replica 를 붙이면 replica 의 `INFO keyspace` 에 같은 세 줄이 나온다.
 
 `databases` 값이 서로 다른 서버끼리 복제하거나 RDB 를 옮길 때는 주의가 필요하다. `databases 4` 로 띄운 replica 를 `db5` 데이터가 있는 마스터에 붙였더니 동기화된 RDB 를 읽다가 프로세스가 죽었다.
 
@@ -160,7 +170,9 @@ replica 만 죽는 게 아니라 같은 RDB 로 복원하려는 서버는 전부
 
 `PUBLISH` 는 DB 를 따지지 않는다. DB 9 에서 `SUBSCRIBE chat` 한 연결이 DB 0 에서 보낸 `PUBLISH chat hello` 를 그대로 받았다. 채널 이름을 DB 로 나눈 줄 알았다면 오해다.
 
-keyspace 알림(`notify-keyspace-events`)은 반대로 채널 이름에 DB 번호가 박힌다. DB 2 에서 `SET cache:a` 를 하면 `__keyspace@2__:cache:a` 채널로 `set` 이벤트가 나온다. 구독자가 `__keyspace@0__:*` 만 구독하고 있으면 다른 DB 의 이벤트는 오지 않는다. 자세한 내용은 [Redis 키스페이스 알림](Redis_Keyspace_Notifications.md) 문서에 있다.
+keyspace 알림(`notify-keyspace-events`)은 반대로 채널 이름에 DB 번호가 박힌다. DB 2 에서 `SET cache:a` 를 하면 `__keyspace@2__:cache:a` 채널로 `set` 이벤트가 나온다.
+
+구독자가 `__keyspace@0__:*` 만 구독하고 있으면 다른 DB 의 이벤트는 오지 않는다. 자세한 내용은 [Redis 키스페이스 알림](Redis_Keyspace_Notifications.md) 문서에 있다.
 
 ## 비우는 명령과 권한의 범위
 
@@ -174,9 +186,13 @@ keyspace 알림(`notify-keyspace-events`)은 반대로 채널 이름에 DB 번�
 | `MOVE key db` | 키 하나를 다른 DB 로 이동 |
 | `COPY src dst DB n` | 키 하나를 다른 DB 로 복사 |
 
-`FLUSHDB` 는 `-n` 없이 붙으면 0번을 지운다. 대부분의 설정에서 0번이 운영 데이터가 놓인 DB 다. 개발 DB 를 비우려고 `redis-cli -h <host>` 로 붙어서 `FLUSHDB` 를 쳤는데 `<host>` 가 운영이었다면 세션이 전부 날아간다. `FLUSHALL` 은 DB 를 가리지 않아서 더 심하다. 번호로 용도를 나눠 쓰는 인스턴스에서 "내 DB 만 비운다"는 감각으로 `FLUSHALL` 을 치는 사고가 가장 흔하다.
+`FLUSHDB` 는 `-n` 없이 붙으면 0번을 지운다. 대부분의 설정에서 0번이 운영 데이터가 놓인 DB 다. 개발 DB 를 비우려고 `redis-cli -h <host>` 로 붙어서 `FLUSHDB` 를 쳤는데 `<host>` 가 운영이었다면 세션이 전부 날아간다.
 
-`SWAPDB` 는 쓸모가 있는 편이다. DB 1 에 새 캐시를 미리 채워 두고 `SWAPDB 0 1` 로 한 번에 교체하면 무중단 전환이 된다. 실험에서 `SWAPDB 0 1` 직후 DB 0 에서 `GET session:abc` 는 비었고 DB 1 에서 `u1` 이 나왔다. 단, 번호로 접근하는 모든 클라이언트가 같은 순간에 다른 데이터를 보게 된다. 세션이 든 DB 와 교체하면 전원 로그아웃이다.
+`FLUSHALL` 은 DB 를 가리지 않아서 더 심하다. 번호로 용도를 나눠 쓰는 인스턴스에서 "내 DB 만 비운다"는 감각으로 `FLUSHALL` 을 치는 사고가 가장 흔하다.
+
+`SWAPDB` 는 쓸모가 있는 편이다. DB 1 에 새 캐시를 미리 채워 두고 `SWAPDB 0 1` 로 한 번에 교체하면 무중단 전환이 된다. 실험에서 `SWAPDB 0 1` 직후 DB 0 에서 `GET session:abc` 는 비었고 DB 1 에서 `u1` 이 나왔다.
+
+단, 번호로 접근하는 모든 클라이언트가 같은 순간에 다른 데이터를 보게 된다. 세션이 든 DB 와 교체하면 전원 로그아웃이다.
 
 ### ACL 은 DB 단위로 막지 못한다
 
@@ -193,7 +209,9 @@ $ redis-cli --user cacheuser --pass pw -n 0 FLUSHDB
 OK
 ```
 
-`session:abc` 를 읽는 건 키 패턴에 걸려 막혔지만 `SELECT 0` 은 통과했고, `FLUSHDB` 는 키 인자가 없어서 DB 0 을 통째로 비웠다. 키 패턴이 DB 를 가리지 않기 때문에 "캐시 서비스 계정은 1번만 쓰게 한다"는 설정은 만들 수 없다. `SELECT` 자체를 `-select` 로 막을 수는 있지만(막으면 `NOPERM ... 'select' command` 가 나온다) 그러면 0번 말고는 못 쓰는 계정이 될 뿐이다.
+`session:abc` 를 읽는 건 키 패턴에 걸려 막혔지만 `SELECT 0` 은 통과했고, `FLUSHDB` 는 키 인자가 없어서 DB 0 을 통째로 비웠다.
+
+키 패턴이 DB 를 가리지 않기 때문에 "캐시 서비스 계정은 1번만 쓰게 한다"는 설정은 만들 수 없다. `SELECT` 자체를 `-select` 로 막을 수는 있지만(막으면 `NOPERM ... 'select' command` 가 나온다) 그러면 0번 말고는 못 쓰는 계정이 될 뿐이다.
 
 권한을 나누려면 키 prefix 로 가는 쪽이 낫다. `~order:prod:*` 만 허용하고 `-flushall -flushdb -keys` 를 뺀 계정으로 시험했다.
 
@@ -242,7 +260,9 @@ Spring Boot 프로퍼티는 결국 `RedisStandaloneConfiguration` 의 database �
 
 ### 연결이 끊겼다 다시 붙으면 어느 DB 가 되는가
 
-설정으로 준 DB 는 모든 클라이언트가 재연결 때도 다시 보낸다. 갈리는 건 애플리케이션 코드가 중간에 직접 `SELECT` 를 불렀을 때다. 풀에서 빌린 연결에 `SELECT 5` 를 한 뒤 (a) 풀에 반납하고 다시 빌렸을 때, (b) 서버가 연결을 끊어서 재연결됐을 때 어느 DB 에 있는지 각각 재 봤다. 생성자 설정 DB 는 2번(redis-py 는 0번)이었고 서버는 `redis:8` 이다.
+설정으로 준 DB 는 모든 클라이언트가 재연결 때도 다시 보낸다. 갈리는 건 애플리케이션 코드가 중간에 직접 `SELECT` 를 불렀을 때다.
+
+풀에서 빌린 연결에 `SELECT 5` 를 한 뒤 (a) 풀에 반납하고 다시 빌렸을 때, (b) 서버가 연결을 끊어서 재연결됐을 때 어느 DB 에 있는지 각각 재 봤다. 생성자 설정 DB 는 2번(redis-py 는 0번)이었고 서버는 `redis:8` 이다.
 
 | 클라이언트 | 수동 SELECT 후 반납했다 다시 빌림 | 수동 SELECT 후 재연결 |
 |---|---|---|
@@ -254,9 +274,13 @@ Spring Boot 프로퍼티는 결국 `RedisStandaloneConfiguration` 의 database �
 | Spring Data Redis 3.4.0 풀링 | 설정 DB 2 로 복귀 | 측정 안 함 |
 | Spring Data Redis 3.4.0 공유 커넥션(기본) | `select` 호출 시 `InvalidDataAccessApiUsageException` | 해당 없음 |
 
-같은 "클라이언트가 알아서 해 준다"여도 방식이 다 다르다. Jedis 와 Spring 풀은 반납 후 빌릴 때 설정 DB 로 되돌려 놓고, redis-py 는 아무것도 안 해서 `SELECT` 가 풀에 그대로 남는다. ioredis 와 Lettuce 는 `select` 를 상태로 기억했다가 재연결 때 다시 보내고, redis-py 는 생성자 값으로만 돌아간다. 라이브러리를 바꾸거나 업그레이드할 때 이 동작이 같다고 가정하면 안 된다.
+같은 "클라이언트가 알아서 해 준다"여도 방식이 다 다르다. Jedis 와 Spring 풀은 반납 후 빌릴 때 설정 DB 로 되돌려 놓고, redis-py 는 아무것도 안 해서 `SELECT` 가 풀에 그대로 남는다.
 
-Spring 의 기본 설정(공유 커넥션)에서는 `RedisConnection#select` 가 아예 막혀 있다. 예외 메시지는 `Selecting a new database not supported due to shared connection; Use separate ConnectionFactory instances to work with multiple databases` 였다. 여러 DB 를 쓰려면 DB 별로 `LettuceConnectionFactory` 와 `RedisTemplate` 을 따로 만드는 게 맞는 방식이다.
+ioredis 와 Lettuce 는 `select` 를 상태로 기억했다가 재연결 때 다시 보내고, redis-py 는 생성자 값으로만 돌아간다. 라이브러리를 바꾸거나 업그레이드할 때 이 동작이 같다고 가정하면 안 된다.
+
+Spring 의 기본 설정(공유 커넥션)에서는 `RedisConnection#select` 가 아예 막혀 있다. 예외 메시지는 `Selecting a new database not supported due to shared connection; Use separate ConnectionFactory instances to work with multiple databases` 였다.
+
+여러 DB 를 쓰려면 DB 별로 `LettuceConnectionFactory` 와 `RedisTemplate` 을 따로 만드는 게 맞는 방식이다.
 
 ### 풀에서 SELECT 가 새는 흐름
 
@@ -318,7 +342,9 @@ print(admin.info("keyspace"))
 
 ### 풀링과 SELECT 비용
 
-`SELECT` 는 연결을 만들 때 한 번 나간다. 풀 크기가 50이면 워밍업 때 `SELECT` 가 50번 나가는 정도고, 부하로 느껴질 비용은 아니다. 문제는 비용이 아니라 상태다. 풀에 든 연결의 DB 가 모두 같다는 가정이 깨지는 순간이 위의 사고다. 코드베이스에서 `SELECT` 를 직접 부르는 곳을 `grep` 으로 찾아서 없애거나, 쓰더라도 `try/finally` 로 원래 번호를 복원해야 한다. ioredis 에서 `db` 옵션을 쓰는 연결 하나에 `select()` 를 섞어 쓰는 코드도 같은 이유로 피한다.
+`SELECT` 는 연결을 만들 때 한 번 나간다. 풀 크기가 50이면 워밍업 때 `SELECT` 가 50번 나가는 정도고, 부하로 느껴질 비용은 아니다.
+
+문제는 비용이 아니라 상태다. 풀에 든 연결의 DB 가 모두 같다는 가정이 깨지는 순간이 위의 사고다. 코드베이스에서 `SELECT` 를 직접 부르는 곳을 `grep` 으로 찾아서 없애거나, 쓰더라도 `try/finally` 로 원래 번호를 복원해야 한다. ioredis 에서 `db` 옵션을 쓰는 연결 하나에 `select()` 를 섞어 쓰는 코드도 같은 이유로 피한다.
 
 ## Cluster, 관리형 서비스, Valkey
 
@@ -357,13 +383,17 @@ $ valkey-cli -p 7004 GET k1
 
 ### ElastiCache, MemoryDB
 
-AWS 쪽은 이 환경에서 돌려 보지 못했다. 알려진 바로는 ElastiCache 의 클러스터 모드 비활성 구성은 파라미터 그룹의 `databases`(기본 16)를 따르고, 클러스터 모드 활성 구성과 MemoryDB 는 DB 0 만 쓴다고 한다. ElastiCache for Valkey 가 `cluster-databases` 를 열어 주는지는 모른다. 관리형 서비스에 올릴 계획이 있다면 문서를 믿기 전에 실제 엔드포인트에 붙어서 `SELECT 1` 한 번 쳐 보는 게 가장 빠른 확인이다.
+AWS 쪽은 이 환경에서 돌려 보지 못했다. 알려진 바로는 ElastiCache 의 클러스터 모드 비활성 구성은 파라미터 그룹의 `databases`(기본 16)를 따르고, 클러스터 모드 활성 구성과 MemoryDB 는 DB 0 만 쓴다고 한다. ElastiCache for Valkey 가 `cluster-databases` 를 열어 주는지는 모른다.
+
+관리형 서비스에 올릴 계획이 있다면 문서를 믿기 전에 실제 엔드포인트에 붙어서 `SELECT 1` 한 번 쳐 보는 게 가장 빠른 확인이다.
 
 ### 복제와 Sentinel
 
 복제는 DB 번호를 그대로 옮긴다. 위에서 본 대로 replica 의 `INFO keyspace` 가 마스터와 같은 DB 번호를 보여줬다. Sentinel 의 failover 는 이 복제 위에서 replica 를 승격하는 것이라 DB 구조는 그대로 따라간다. 이 환경에서 Sentinel 을 직접 띄워 확인하지는 않았다.
 
-문제가 되는 건 failover 중에 연결이 전부 끊기는 부분이다. 클라이언트는 새 마스터에 다시 붙고 `SELECT` 를 다시 보낸다. 앞 절의 표처럼 라이브러리에 따라 코드가 직접 부른 `SELECT` 는 이때 사라진다. Spring 의 Sentinel 구성(`RedisSentinelConfiguration`)에도 `setDatabase` 가 있고, 설정으로 준 DB 는 재연결 때 유지되니 문제는 코드에서 `SELECT` 를 직접 부르는 경우에 한정된다.
+문제가 되는 건 failover 중에 연결이 전부 끊기는 부분이다. 클라이언트는 새 마스터에 다시 붙고 `SELECT` 를 다시 보낸다.
+
+앞 절의 표처럼 라이브러리에 따라 코드가 직접 부른 `SELECT` 는 이때 사라진다. Spring 의 Sentinel 구성(`RedisSentinelConfiguration`)에도 `setDatabase` 가 있고, 설정으로 준 DB 는 재연결 때 유지되니 문제는 코드에서 `SELECT` 를 직접 부르는 경우에 한정된다.
 
 ## 대안과 비교
 
@@ -400,7 +430,9 @@ pay:prod:cache:p2
 pay:prod:cache:p3
 ```
 
-`order:prod:cache:*` 3개만 지워지고 같은 `cache` 라도 `pay` 서비스 것은 남았다. `KEYS` 대신 `--scan` 을 쓰는 이유는 앞에서 본 4초 정지 때문이다. `UNLINK` 은 값 해제를 백그라운드로 넘겨서 큰 키를 지울 때 이벤트 루프를 덜 붙잡는다. 키가 수천만 개면 `SCAN` 으로 훑는 시간도 만만찮으니, 자주 통째로 지울 데이터는 처음부터 인스턴스를 나누는 게 맞다.
+`order:prod:cache:*` 3개만 지워지고 같은 `cache` 라도 `pay` 서비스 것은 남았다. `KEYS` 대신 `--scan` 을 쓰는 이유는 앞에서 본 4초 정지 때문이다.
+
+`UNLINK` 은 값 해제를 백그라운드로 넘겨서 큰 키를 지울 때 이벤트 루프를 덜 붙잡는다. 키가 수천만 개면 `SCAN` 으로 훑는 시간도 만만찮으니, 자주 통째로 지울 데이터는 처음부터 인스턴스를 나누는 게 맞다.
 
 ### Redis Cluster 의 hash tag 는 격리 수단이 아니다
 
@@ -422,9 +454,15 @@ $ redis-cli -p 7001 MSET '{user:42}:session' a '{user:42}:cart' b
 OK
 ```
 
-tag 가 없으면 `MSET` 이 슬롯이 달라서 거부되고, tag 를 붙이면 같은 슬롯이라 통과한다. 쓸 곳은 한 사용자의 키를 묶어 `MULTI`, Lua, `MSET` 으로 같이 다룰 때다. 단점은 tag 하나에 키가 몰리면 슬롯 하나, 곧 노드 하나에 부하가 몰린다는 점이다. 서비스 이름 전체를 tag 로 감싸면(`{order}:...`) 그 서비스 키가 전부 한 슬롯에 들어가 클러스터를 쓰는 의미가 사라진다. 서비스를 나누는 용도는 앞에 붙이는 prefix 이고, hash tag 는 키의 일부에만 쓴다.
+tag 가 없으면 `MSET` 이 슬롯이 달라서 거부되고, tag 를 붙이면 같은 슬롯이라 통과한다.
+
+쓸 곳은 한 사용자의 키를 묶어 `MULTI`, Lua, `MSET` 으로 같이 다룰 때다. 단점은 tag 하나에 키가 몰리면 슬롯 하나, 곧 노드 하나에 부하가 몰린다는 점이다.
+
+서비스 이름 전체를 tag 로 감싸면(`{order}:...`) 그 서비스 키가 전부 한 슬롯에 들어가 클러스터를 쓰는 의미가 사라진다. 서비스를 나누는 용도는 앞에 붙이는 prefix 이고, hash tag 는 키의 일부에만 쓴다.
 
 ## DB 번호를 써도 되는 자리
+
+아래 도식은 운영 여부와 장애 공유 가능 여부에 따라 DB 번호, 키 prefix, 인스턴스 분리 중 무엇을 고르는지 보여준다. DB 번호가 남는 자리는 로컬과 CI 뿐이다.
 
 ```mermaid
 flowchart TD
@@ -435,9 +473,13 @@ flowchart TD
     Q2 -->|"예"| P["키 prefix + ACL"]
 ```
 
-로컬 개발과 테스트 병렬 실행에는 DB 번호가 잘 맞는다. 테스트 워커가 8개면 워커마다 `db: workerId` 를 주고 시작할 때 `FLUSHDB` 를 친다. 인스턴스 하나로 끝나고 서로 키가 섞이지 않는다. 몇 가지 조건이 있다. 워커 수가 `databases` 를 넘으면 안 되고, 그 인스턴스를 다른 사람이 같이 쓰지 않는 전용이어야 한다. 테스트 코드가 전역 `FLUSHALL` 을 부르면 다른 워커의 데이터가 날아가니 `FLUSHDB` 로만 비운다.
+로컬 개발과 테스트 병렬 실행에는 DB 번호가 잘 맞는다. 테스트 워커가 8개면 워커마다 `db: workerId` 를 주고 시작할 때 `FLUSHDB` 를 친다. 인스턴스 하나로 끝나고 서로 키가 섞이지 않는다.
 
-운영에서는 쓰지 않는다. 앞의 실험에서 본 이유가 그대로 적용된다. 캐시가 차면 세션이 밀려나고, 한 DB 의 느린 명령이 다른 DB 를 막고, `FLUSHALL` 은 번호를 가리지 않고, ACL 로는 번호를 못 막고, 클러스터로 가는 순간 에러가 난다. 이미 번호로 나눠 쓰고 있다면 한 번에 옮기지 말고 서비스 하나씩 prefix 로 바꾼다. 키를 다른 인스턴스로 옮길 때는 `MIGRATE` 에 목적지 DB 번호를 줄 수 있다.
+몇 가지 조건이 있다. 워커 수가 `databases` 를 넘으면 안 되고, 그 인스턴스를 다른 사람이 같이 쓰지 않는 전용이어야 한다. 테스트 코드가 전역 `FLUSHALL` 을 부르면 다른 워커의 데이터가 날아가니 `FLUSHDB` 로만 비운다.
+
+운영에서는 쓰지 않는다. 앞의 실험에서 본 이유가 그대로 적용된다.
+
+캐시가 차면 세션이 밀려나고, 한 DB 의 느린 명령이 다른 DB 를 막고, `FLUSHALL` 은 번호를 가리지 않고, ACL 로는 번호를 못 막고, 클러스터로 가는 순간 에러가 난다. 이미 번호로 나눠 쓰고 있다면 한 번에 옮기지 말고 서비스 하나씩 prefix 로 바꾼다. 키를 다른 인스턴스로 옮길 때는 `MIGRATE` 에 목적지 DB 번호를 줄 수 있다.
 
 ```
 $ redis-cli -p 6390 -n 1 MIGRATE 127.0.0.1 6391 "" 0 5000 KEYS cache:a cache:b
