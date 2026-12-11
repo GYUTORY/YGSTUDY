@@ -1,7 +1,7 @@
 ---
 title: BGP 실습 — FRR 라우터 5대로 세션, 경로 선택, 장애 수렴, hijack 재현하기
 tags: [network, linux, testing]
-updated: 2026-10-07
+updated: 2026-12-11
 ---
 
 # BGP 실습, FRR 라우터 5대로 직접 돌려보기
@@ -18,7 +18,11 @@ updated: 2026-10-07
 | tcpdump | 4.99.1 |
 | Python | 3.10.12 (RTR 서버와 측정 스크립트) |
 
-이 작업 호스트에는 docker와 containerlab이 설치돼 있지 않았다. 설치하면 시스템 구성이 바뀌어서 돌리지 않았고, containerlab은 이 문서에서 실행해보지 못했다. 대신 라우터 한 대를 network namespace 하나로 만들고 링크는 veth로 이었다. containerlab의 linux 노드도 노드마다 netns를 쓰고 링크를 veth 쌍으로 잇는 구조라서, 아래 `frr.conf` 내용 자체는 컨테이너 환경으로 옮겨도 그대로 쓸 수 있는 형태다. 다만 컨테이너로 옮겨 돌려본 것은 아니다.
+이 작업 호스트에는 docker와 containerlab이 설치돼 있지 않았다. 설치하면 시스템 구성이 바뀌어서 돌리지 않았고, containerlab은 이 문서에서 실행해보지 못했다.
+
+대신 라우터 한 대를 network namespace 하나로 만들고 링크는 veth로 이었다.
+
+containerlab의 linux 노드도 노드마다 netns를 쓰고 링크를 veth 쌍으로 잇는 구조라서, 아래 `frr.conf` 내용 자체는 컨테이너 환경으로 옮겨도 그대로 쓸 수 있는 형태다. 다만 컨테이너로 옮겨 돌려본 것은 아니다.
 
 FRR 8.1은 2021년 말 릴리스라 최신 FRR과 `show` 출력 형식이나 기본값이 다를 수 있다. 특히 `best (Peer Type)` 같은 선택 사유 문구는 이 버전에서 본 그대로 옮겼다.
 
@@ -113,7 +117,11 @@ down() {
 "$@"
 ```
 
-`network 10.20.0.0/24` 문은 라우팅 테이블에 같은 prefix가 있어야 광고된다. 그래서 prefix마다 dummy 인터페이스를 만들어 connected 경로를 만들어 둔다. 데몬마다 소켓 디렉터리를 `--vty_socket`으로 따로 주기 때문에 `vtysh --vty_socket /tmp/bgl/run/r1`로 라우터를 골라 접속한다. namespace 안에서 실행할 필요가 없다. 소켓은 파일시스템에 있어서 netns와 무관하다.
+`network 10.20.0.0/24` 문은 라우팅 테이블에 같은 prefix가 있어야 광고된다. 그래서 prefix마다 dummy 인터페이스를 만들어 connected 경로를 만들어 둔다.
+
+데몬마다 소켓 디렉터리를 `--vty_socket`으로 따로 주기 때문에 `vtysh --vty_socket /tmp/bgl/run/r1`로 라우터를 골라 접속한다.
+
+namespace 안에서 실행할 필요가 없다. 소켓은 파일시스템에 있고 netns와 무관하다.
 
 초기 설정은 세션과 `network` 문, 그리고 `soft-reconfiguration inbound`만 있다. 정책은 하나도 없다.
 
@@ -203,7 +211,11 @@ Neighbor        V         AS   MsgRcvd   MsgSent   TblVer  InQ OutQ  Up/Down Sta
 10.0.13.2       4      65002         3         3        0    0    0 00:00:10     (Policy) (Policy) N/A
 ```
 
-iBGP 이웃(10.0.12.2)은 정상이다. eBGP 이웃(10.0.13.2)은 세션이 Established인데 `PfxRcd`와 `PfxSnt` 자리에 숫자 대신 `(Policy)`가 찍혀 있다. FRR 8부터 `bgp ebgp-requires-policy`가 기본으로 켜져 있어서, eBGP 이웃에 inbound와 outbound route-map이 없으면 받은 경로를 버리고 보내지도 않는다. 세션 상태만 보고 "붙었다"고 판단하면 이 상태를 놓친다. r2의 이웃 두 개(r4, r5)와 r5의 이웃도 같다.
+iBGP 이웃(10.0.12.2)은 정상이다. eBGP 이웃(10.0.13.2)은 세션이 Established인데 `PfxRcd`와 `PfxSnt` 자리에 숫자 대신 `(Policy)`가 찍혀 있다.
+
+FRR 8부터 `bgp ebgp-requires-policy`가 기본으로 켜져 있어서, eBGP 이웃에 inbound와 outbound route-map이 없으면 받은 경로를 버리고 보내지도 않는다.
+
+세션 상태만 보고 "붙었다"고 판단하면 이 상태를 놓친다. r2의 이웃 두 개(r4, r5)와 r5의 이웃도 같다.
 
 실습에서는 route-map을 아직 쓰지 않으니 라우터 전부에서 이 옵션을 끈다. 실제 망에서는 끄지 않고 in/out route-map을 단다. 정책을 쓰는 방법은 [BGP_Community_and_Routing_Policy](BGP_Community_and_Routing_Policy.md)에서 다룬다.
 
@@ -308,7 +320,7 @@ r3와 r4 사이의 iBGP는 이 문제가 없었다. r3와 r4의 경로는 둘 �
 
 ## best path가 바뀌는 지점 읽기
 
-r2가 10.20.0.0/24에 대해 두 경로를 갖는 상태에서 시작한다. 하나는 r4가 eBGP로 준 것, 다른 하나는 r3, r1을 거쳐 iBGP로 온 것이다. 두 경로 모두 AS_PATH가 `65002`로 길이가 같다.
+r2가 10.20.0.0/24 경로를 두 개 갖는 상태에서 시작한다. 하나는 r4가 eBGP로 준 것, 다른 하나는 r3, r1을 거쳐 iBGP로 온 것이다. 두 경로 모두 AS_PATH가 `65002`로 길이가 같다.
 
 ```text
 $ v r2 'show bgp ipv4 unicast 10.20.0.0/24'
@@ -438,7 +450,13 @@ MED가 낮은 쪽이 이겼고, eBGP 경로가 우선인 단계는 MED 뒤에 �
 
 ### 설정을 바꿨는데 바로 안 바뀔 때
 
-위 실험에서 route-map 내용을 바꾼 직후 r2를 보면 아직 이전 값이 보이는 순간이 있었다. FRR은 이미 붙어 있는 route-map의 내용이 바뀌면 `bgp route-map delay-timer`만큼 기다렸다가 경로를 다시 평가한다. 직접 재봤다. 새 route-map을 이웃에 처음 붙일 때는 r2가 0.2초 만에 반영했고, 붙어 있는 route-map의 `set metric` 값을 바꿨을 때는 5.2초가 걸렸다. 기본값이 5초다. `bgp route-map delay-timer 0`으로 바꾼 뒤에는 내용을 바꿔도 40초 동안 갱신되지 않았고, `clear bgp ipv4 unicast 10.0.24.1 soft out`을 해야 0.3초 만에 반영됐다. 값을 0으로 두면 자동 갱신이 꺼진다.
+위 실험에서 route-map 내용을 바꾼 직후 r2를 보면 아직 이전 값이 보이는 순간이 있었다. FRR은 이미 붙어 있는 route-map의 내용이 바뀌면 `bgp route-map delay-timer`만큼 기다렸다가 경로를 다시 평가한다.
+
+직접 재봤다. 새 route-map을 이웃에 처음 붙일 때는 r2가 0.2초 만에 반영했고, 붙어 있는 route-map의 `set metric` 값을 바꿨을 때는 5.2초가 걸렸다.
+
+기본값이 5초다. `bgp route-map delay-timer 0`으로 바꾼 뒤에는 내용을 바꿔도 40초 동안 갱신되지 않았고, `clear bgp ipv4 unicast 10.0.24.1 soft out`을 해야 0.3초 만에 반영됐다.
+
+값을 0으로 두면 자동 갱신이 꺼진다.
 
 실험 결과를 읽을 때는 `Last update` 시각을 같이 보고, 바뀐 것 같지 않으면 5초 정도 기다리거나 soft clear를 한다.
 
@@ -484,6 +502,8 @@ if mode == 'drop':
 else:
     sh('ip', '-n', 'bgl_r1', 'link', 'set', 'eth-r3', 'up')
 ```
+
+아래 도식은 iptables로 패킷만 버렸을 때 BFD 유무에 따라 r1이 세션을 내리는 시점이 어떻게 갈리는지 보여준다.
 
 ```mermaid
 sequenceDiagram
@@ -562,7 +582,11 @@ $ v r1 'show bgp neighbors 10.0.13.2' | grep -A2 'BFD:'
 | `timers 3 9` + BFD 300ms x 3 | BFD | 0.97, 0.87, 0.79초 |
 | `ip link set down` | next-hop 도달성 상실 | 0.08, 0.07초 |
 
-hold time이 9초인데 수렴이 6~7초대로 나오는 이유는 hold timer가 마지막으로 메시지를 받은 시각부터 센다는 데 있다. 장애는 keepalive 주기 중간에 들어가므로 이미 0~3초가 흘러 있다. 기본 타이머도 같아서 hold 180초에 173초가 나왔다. 평균적으로 hold의 절반을 넘는 시간이고, 최악은 hold 전체다. 실제 장비에서 기본값을 그대로 쓰는 회선에서는 상대가 조용히 멈췄을 때 이 정도 시간 동안 트래픽이 버려진다. BFD는 감지 시간이 300ms x 3 = 900ms로 정해져 있고 측정값도 그 안쪽이다.
+hold time이 9초인데 수렴이 6~7초대로 나오는 이유는 hold timer가 마지막으로 메시지를 받은 시각부터 센다는 데 있다. 장애는 keepalive 주기 중간에 들어가므로 이미 0~3초가 흘러 있다.
+
+기본 타이머도 같아서 hold 180초에 173초가 나왔다. 평균적으로 hold의 절반을 넘는 시간이고, 최악은 hold 전체다.
+
+실제 장비에서 기본값을 그대로 쓰는 회선에서는 상대가 조용히 멈췄을 때 이 정도 시간 동안 트래픽이 버려진다. BFD는 감지 시간이 300ms x 3 = 900ms로 정해져 있고 측정값도 그 안쪽이다.
 
 링크 다운이 가장 빠른 이유는 처음에 `bgp fast-external-failover` 때문이라고 짐작했다. 이 옵션을 끄고 다시 쟀는데 0.10초로 똑같았다. 링크가 내려간 1초 뒤 상태를 직접 봤다.
 
@@ -578,7 +602,11 @@ $ v r1 'show bgp ipv4 unicast 10.20.0.0/24'
       Origin IGP, metric 0, invalid, external
 ```
 
-세션은 아직 Established(up 20초)인데 r3 경로가 이미 `inaccessible`이고 FIB는 백업으로 넘어가 있다. 링크가 내려가면 next-hop 10.0.13.2에 도달할 수 없게 되고, zebra가 그것을 BGP에 알려 경로가 먼저 무효화된다. 세션 타이머와는 상관이 없다. 앞의 iptables 실험에서 next-hop은 계속 도달 가능한 상태였다. 그래서 패킷만 버려지는 장애에서는 세션 타이머나 BFD만이 감지 수단이다.
+세션은 아직 Established(up 20초)인데 r3 경로가 이미 `inaccessible`이고 FIB는 백업으로 넘어가 있다. 링크가 내려가면 next-hop 10.0.13.2에 도달할 수 없게 되고, zebra가 그것을 BGP에 알려 경로가 먼저 무효화된다.
+
+세션 타이머와는 상관이 없다. 앞의 iptables 실험에서 next-hop은 계속 도달 가능한 상태였다.
+
+그래서 패킷만 버려지는 장애에서는 세션 타이머나 BFD만이 감지 수단이다.
 
 한계도 있다. 이 측정은 r1 한 대의 FIB가 바뀌는 시간이고, 백업 경로가 이미 r1의 테이블에 있는 경우다. 백업이 없어서 상대 AS 쪽에서 새 경로를 찾아 전파해야 하거나 인터넷처럼 여러 AS를 거쳐 전파되는 경우의 수렴 시간은 측정하지 않았다.
 
@@ -623,7 +651,11 @@ Routing entry for 10.20.0.0/25
     AS-Path          : 65003
 ```
 
-10.20.0.0/24 경로는 그대로 r3를 가리키고 best도 바뀌지 않았다. 그런데 10.20.0.1로 가는 라우팅 항목은 /25로 바뀌었다. /24와 /25는 BGP에게 서로 다른 prefix여서 best path 비교 대상이 아니다. 두 경로가 따로 best가 되고, 패킷을 보낼 때 longest prefix match가 더 구체적인 /25를 고른다. AS_PATH가 짧든 LOCAL_PREF가 높든 소용이 없다. 앞 절의 경로 선택 규칙이 전혀 작동하지 않는 영역이다.
+10.20.0.0/24 경로는 그대로 r3를 가리키고 best도 바뀌지 않았다. 그런데 10.20.0.1로 가는 라우팅 항목은 /25로 바뀌었다.
+
+/24와 /25는 BGP에게 서로 다른 prefix여서 best path 비교 대상이 아니다. 두 경로가 따로 best가 되고, 패킷을 보낼 때 longest prefix match가 더 구체적인 /25를 고른다.
+
+AS_PATH가 짧든 LOCAL_PREF가 높든 소용이 없다. 앞 절의 경로 선택 규칙이 전혀 작동하지 않는 영역이다.
 
 r5의 인터페이스에서 tcpdump로 실제 패킷을 봤다. r1에서 10.10.0.1을 출발지로 ping을 보냈다.
 
@@ -642,6 +674,8 @@ Routing entry for 10.20.0.0/25
   * 10.0.13.1, via eth-r1, weight 1
     AS-Path          : 65001 65003
 ```
+
+아래 도식은 r5가 광고한 /25가 r2의 inbound 필터를 지나는지에 따라 전파 여부가 갈리는 흐름을 보여준다.
 
 ```mermaid
 flowchart LR
@@ -680,7 +714,7 @@ $ v r2 'show bgp ipv4 unicast neighbors 10.0.25.2 routes'
 *> 10.50.0.0/24     10.0.25.2                0             0 65003 i
 ```
 
-`received-routes`는 필터 전에 받은 원본(soft-reconfiguration 덕분에 보인다)이고 `routes`는 필터를 통과한 것이다. /25는 앞에만 있다. r1에서 10.20.0.1의 경로도 다시 /24, 10.0.13.2로 돌아왔다.
+`received-routes`는 필터 전에 받은 원본(soft-reconfiguration 덕분에 보인다)이고 `routes`는 필터를 통과한 경로다. /25는 앞에만 있다. r1에서 10.20.0.1의 경로도 다시 /24, 10.0.13.2로 돌아왔다.
 
 ### ROV로 막기
 
@@ -830,7 +864,11 @@ BGP neighbor is 10.0.13.2, remote AS 65002, local AS 65001, external link
   Last reset 00:01:36,   Notification sent (Hold Timer Expired)
 ```
 
-`Last reset` 줄은 세션이 마지막으로 끊어진 이유를 알려준다. 위 값은 앞의 수렴 실험에서 hold timer 만료로 끊긴 흔적이다. Opens가 20번, `Connections established 15; dropped 14`는 그 실험을 반복한 횟수와 맞는다. 운영에서 세션이 자주 흔들린다면 이 두 숫자와 `Last reset` 사유가 첫 단서다. `Hold Timer Expired`면 상대나 경로 중간에서 패킷이 사라진 것이고, `Cease` 계열이면 상대가 의도적으로 끊은 것이다.
+`Last reset` 줄은 세션이 마지막으로 끊어진 이유를 알려준다. 위 값은 앞의 수렴 실험에서 hold timer 만료로 끊긴 흔적이다.
+
+Opens가 20번, `Connections established 15; dropped 14`는 그 실험을 반복한 횟수와 맞는다. 운영에서 세션이 자주 흔들린다면 이 두 숫자와 `Last reset` 사유가 첫 단서다.
+
+`Hold Timer Expired`는 상대나 경로 중간에서 패킷이 사라진 경우고, `Cease` 계열은 상대가 의도적으로 끊은 경우다.
 
 ### received-routes와 routes
 
@@ -910,7 +948,11 @@ tcpdump -nr /tmp/bgl/run/u.pcap -vv
 	    10.50.0.0/24
 ```
 
-TCP 세그먼트 하나에 UPDATE 메시지 세 개가 들어 있다. 10.20.0.0/24와 10.30.0.0/24는 속성이 같아서 UPDATE 하나에 같이 실렸다. UPDATE는 속성 묶음 단위로 나뉜다. 필터 `len > 70`은 19바이트짜리 KEEPALIVE를 걸러내려고 넣었다. `Flags [TE]` 같은 값은 속성 플래그이고, MED 줄은 r3가 `network`로 만든 경로에만 있다.
+TCP 세그먼트 하나에 UPDATE 메시지 세 개가 들어 있다. 10.20.0.0/24와 10.30.0.0/24는 속성이 같아서 UPDATE 하나에 같이 실렸다.
+
+UPDATE는 속성 묶음 단위로 나뉜다. 필터 `len > 70`은 19바이트짜리 KEEPALIVE를 걸러내려고 넣었다.
+
+`Flags [TE]` 같은 값은 속성 플래그이고, MED 줄은 r3가 `network`로 만든 경로에만 있다.
 
 ## 실습하다 막힌 곳
 
@@ -918,7 +960,13 @@ TCP 세그먼트 하나에 UPDATE 메시지 세 개가 들어 있다. 10.20.0.0/
 
 `vtysh -f` 로 설정을 넣는 중에 명령 하나가 틀리면 그 줄에서 해당 블록의 적용이 멈춘다. `no set as-path prepend 65002 65002`가 그랬다. 오류 메시지가 `-f` 출력 맨 위에 한 줄로만 나오니 설정 적용 후 `show route-map`이나 `show running-config`로 실제 반영을 확인하는 습관이 필요하다.
 
-디스크가 꽉 찬 호스트에서 설정에 `log file ...`이나 `log stdout`을 넣으면 해당 데몬이 SIGBUS로 죽었다. zebra, bgpd, bfdd가 같은 방식으로 죽었고 `frr.log`에 남은 백트레이스의 맨 위 함수가 `zlog_msg_text`였다. 증상은 `vtysh: error reading from zebra`와 `failed to connect to any daemons`로 보인다. 데몬 프로세스를 띄우는 mount namespace 안에서 `/var/tmp/frr`를 tmpfs로 덮으니 사라졌다. FRR이 이 디렉터리에 로그 버퍼용 파일을 만드는 것으로 보이고, 디스크가 가득 차서 쓰기가 실패한 결과로 판단했다. 소스에서 확인한 것은 아니다. 디스크 여유가 있는 환경에서는 겪지 않는다.
+디스크가 꽉 찬 호스트에서 설정에 `log file ...`이나 `log stdout`을 넣으면 해당 데몬이 SIGBUS로 죽었다. zebra, bgpd, bfdd가 같은 방식으로 죽었고 `frr.log`에 남은 백트레이스의 맨 위 함수가 `zlog_msg_text`였다.
+
+증상은 `vtysh: error reading from zebra`와 `failed to connect to any daemons`로 보인다. 데몬 프로세스를 띄우는 mount namespace 안에서 `/var/tmp/frr`를 tmpfs로 덮으니 사라졌다.
+
+FRR이 이 디렉터리에 로그 버퍼용 파일을 만드는 것으로 보이고, 디스크가 가득 차서 쓰기가 실패한 결과로 판단했다. 소스에서 확인한 것은 아니다.
+
+디스크 여유가 있는 환경에서는 겪지 않는다.
 
 tcpdump 출력을 파이프에 물리고 `timeout`으로 끊으면 버퍼가 비워지지 않아 아무것도 안 보이는 경우가 있었다. `-w`로 pcap에 저장하고 `-r`로 읽으면 이 문제가 없다.
 
