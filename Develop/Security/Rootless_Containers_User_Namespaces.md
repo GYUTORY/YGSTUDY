@@ -1,16 +1,24 @@
 ---
 title: Rootless 컨테이너와 User Namespace
 tags: [security, docker, kubernetes, linux, devops]
-updated: 2026-10-08
+updated: 2026-12-11
 ---
 
 # Rootless 컨테이너와 User Namespace
 
-[Docker 컨테이너 보안](Container_Security.md)의 non-root 절은 `Dockerfile` 에 `USER app` 을 넣으라고 한다. 이건 필요한 조치지만 컨테이너 안 root 가 호스트 root 와 같은 사람이라는 문제는 건드리지 못한다. 이미지에 `USER` 를 안 넣은 컨테이너, 서드파티 이미지, `docker run --user root` 로 뜬 컨테이너는 여전히 호스트 UID 0 이다. 이 문서는 그 구멍을 막는 user namespace 쪽을 다룬다. 방식은 세 가지다. Docker daemon 의 `userns-remap`, rootless Docker/Podman, 쿠버네티스의 `hostUsers: false`.
+[Docker 컨테이너 보안](Container_Security.md)의 non-root 절은 `Dockerfile` 에 `USER app` 을 넣으라고 한다. 이건 필요한 조치지만 컨테이너 안 root 가 호스트 root 와 같은 사람이라는 문제는 건드리지 못한다.
+
+이미지에 `USER` 를 안 넣은 컨테이너, 서드파티 이미지, `docker run --user root` 로 뜬 컨테이너는 여전히 호스트 UID 0 이다. 이 문서는 그 구멍을 막는 user namespace 쪽을 다룬다.
+
+방식은 세 가지다. Docker daemon 의 `userns-remap`, rootless Docker/Podman, 쿠버네티스의 `hostUsers: false`.
 
 ## USER 지시어와 userns 가 막는 대상은 다르다
 
-`USER app` 은 컨테이너 안 프로세스의 UID 를 1000 으로 바꾼다. 이 UID 1000 은 호스트의 UID 1000 과 같은 숫자고, 커널은 둘을 구별하지 않는다. 호스트에 UID 1000 사용자의 홈 디렉토리가 있으면 그 컨테이너 프로세스는 그 파일에 접근할 권한이 있다. 반대로 `USER` 를 안 쓴 컨테이너의 root 는 호스트 UID 0 이다. 파일 접근 검사에서 커널은 UID 숫자만 본다.
+`USER app` 은 컨테이너 안 프로세스의 UID 를 1000 으로 바꾼다. 이 UID 1000 은 호스트의 UID 1000 과 같은 숫자고, 커널은 둘을 구별하지 않는다.
+
+호스트에 UID 1000 사용자의 홈 디렉토리가 있으면 그 컨테이너 프로세스는 그 파일에 접근할 권한이 있다. 반대로 `USER` 를 안 쓴 컨테이너의 root 는 호스트 UID 0 이다.
+
+파일 접근 검사에서 커널은 UID 숫자만 본다.
 
 user namespace 는 UID 숫자의 의미를 바꾼다. 컨테이너 안에서 UID 0 으로 보이는 프로세스가 호스트 커널에서는 UID 100000 같은 권한 없는 숫자로 취급된다. 컨테이너 안에서는 root 라서 패키지를 설치하고 파일 소유자를 바꾸지만, 컨테이너 밖 자원에는 일반 사용자 권한만 가진다.
 
@@ -22,7 +30,11 @@ user namespace 는 UID 숫자의 의미를 바꾼다. 컨테이너 안에서 UID
 | 호스트의 UID 1000 파일 | 접근 가능 | UID 가 안 맞으면 접근 불가 |
 | 설정 위치 | 이미지 | 런타임 (daemon, 사용자, Pod) |
 
-2019년 runc 의 CVE-2019-5736 은 컨테이너 안 root 가 호스트의 runc 바이너리를 덮어쓰는 취약점이었다. 호스트 UID 0 과 같은 사람이라서 성립한 공격이다. 컨테이너 root 가 호스트 UID 100000 으로 매핑돼 있으면 호스트의 root 소유 파일에 쓰기 권한이 없어 덮어쓰기 자체가 실패한다. `USER` 지시어는 이 이미지가 루트로 뜨지 않게 만들 뿐이고, 공격자가 컨테이너 안에서 root 를 얻는 경로(이미지 취약점, `--user root` 로 실행하는 디버깅 습관)는 남아 있다. 두 방어는 서로 대체 관계가 아니다.
+2019년 runc 의 CVE-2019-5736 은 컨테이너 안 root 가 호스트의 runc 바이너리를 덮어쓰는 취약점이었다. 호스트 UID 0 과 같은 사람이라서 성립한 공격이다.
+
+컨테이너 root 가 호스트 UID 100000 으로 매핑돼 있으면 호스트의 root 소유 파일에 쓰기 권한이 없어 덮어쓰기 자체가 실패한다.
+
+`USER` 지시어는 이 이미지가 루트로 뜨지 않게 만들 뿐이고, 공격자가 컨테이너 안에서 root 를 얻는 경로(이미지 취약점, `--user root` 로 실행하는 디버깅 습관)는 남아 있다. 두 방어는 서로 대체 관계가 아니다.
 
 ## 컨테이너 UID 가 호스트 UID 로 바뀌는 과정
 
@@ -53,9 +65,13 @@ deploy:100000:65536
 ci-runner:165536:65536
 ```
 
-`deploy` 는 호스트 UID 100000~165535 를 자기 user namespace 안에서 쓸 수 있다. 이 파일을 직접 읽는 건 `newuidmap`, `newgidmap` 이다. 일반 사용자는 자기 user namespace 에 UID 를 한 개(자기 자신)밖에 매핑할 수 없고, 범위를 매핑하려면 setuid 바이너리인 이 두 명령이 `/etc/subuid` 를 보고 대신 써 준다. 그래서 `uidmap` 패키지가 설치돼 있어야 한다.
+`deploy` 는 호스트 UID 100000~165535 를 자기 user namespace 안에서 쓸 수 있다. 이 파일을 직접 읽는 건 `newuidmap`, `newgidmap` 이다.
 
-범위가 겹치지 않아야 한다. 사용자 A 와 B 의 subuid 범위가 겹치면 A 의 컨테이너 UID 와 B 의 컨테이너 UID 가 같은 호스트 UID 가 되고, 서로의 파일을 읽고 쓴다. `useradd` 로 만든 일반 사용자는 배포판 기본 설정(`/etc/login.defs` 의 `SUB_UID_COUNT`)에 따라 자동으로 범위를 받지만, 시스템 계정(`useradd -r`)이나 기존에 만든 계정, LDAP/SSSD 로 들어온 계정은 항목이 없는 경우가 많다. 항목이 없으면 이런 에러가 난다.
+일반 사용자는 자기 user namespace 에 UID 를 한 개(자기 자신)밖에 매핑할 수 없고, 범위를 매핑하려면 setuid 바이너리인 이 두 명령이 `/etc/subuid` 를 보고 대신 써 준다. 그래서 `uidmap` 패키지가 설치돼 있어야 한다.
+
+범위가 겹치지 않아야 한다. 사용자 A 와 B 의 subuid 범위가 겹치면 A 의 컨테이너 UID 와 B 의 컨테이너 UID 가 같은 호스트 UID 가 되고, 서로의 파일을 읽고 쓴다.
+
+`useradd` 로 만든 일반 사용자는 배포판 기본 설정(`/etc/login.defs` 의 `SUB_UID_COUNT`)에 따라 자동으로 범위를 받지만, 시스템 계정(`useradd -r`)이나 기존에 만든 계정, LDAP/SSSD 로 들어온 계정은 항목이 없는 경우가 많다. 항목이 없으면 이런 에러가 난다.
 
 ```text
 newuidmap: write to uid_map failed: Operation not permitted
@@ -78,7 +94,11 @@ $ docker run --rm alpine cat /proc/self/uid_map
          1     100000      65536
 ```
 
-두 번째 출력의 해석은 이렇다. 컨테이너 UID 0 한 개가 호스트 1000 이 되고, 컨테이너 UID 1~65536 이 호스트 100000~165535 가 된다. 컨테이너 UID n(n≥1)의 호스트 UID 는 `100000 + (n - 1)` 이라서 컨테이너 UID 1000 은 호스트 100999 다. `userns-remap` 에서는 보통 `0 165536 65536` 처럼 한 줄이고 컨테이너 root 가 호스트 UID 165536 이 된다. 첫 줄이 `0 0 4294967295` 면 user namespace 가 없는 것이다.
+두 번째 출력의 해석은 이렇다. 컨테이너 UID 0 한 개가 호스트 1000 이 되고, 컨테이너 UID 1~65536 이 호스트 100000~165535 가 된다.
+
+컨테이너 UID n(n≥1)의 호스트 UID 는 `100000 + (n - 1)` 이라서 컨테이너 UID 1000 은 호스트 100999 다. `userns-remap` 에서는 보통 `0 165536 65536` 처럼 한 줄이고 컨테이너 root 가 호스트 UID 165536 이 된다.
+
+첫 줄이 `0 0 4294967295` 면 user namespace 가 없는 것이다.
 
 호스트에서 확인하려면 컨테이너 프로세스의 호스트 PID 로 본다.
 
@@ -88,11 +108,15 @@ cat /proc/$PID/uid_map
 ps -o user:12,pid,cmd -p $PID      # 호스트가 보는 소유자
 ```
 
-rootless 에서 `ps` 로 호스트의 프로세스를 보면 컨테이너 root 는 사용자 본인(`deploy`)으로, 컨테이너 UID 1000 프로세스는 `100999` 숫자 그대로 나온다. 이 숫자가 `/etc/passwd` 에 없어서 사용자 이름 대신 숫자로 찍힌다. 보안 도구가 "알 수 없는 UID 의 프로세스"로 경보를 내는 경우가 있어서, 모니터링 룰에 subuid 범위를 예외로 넣어야 한다.
+rootless 에서 `ps` 로 호스트의 프로세스를 보면 컨테이너 root 는 사용자 본인(`deploy`)으로, 컨테이너 UID 1000 프로세스는 `100999` 숫자 그대로 나온다. 이 숫자가 `/etc/passwd` 에 없어서 사용자 이름 대신 숫자로 찍힌다.
+
+보안 도구가 "알 수 없는 UID 의 프로세스"로 경보를 내는 경우가 있어서, 모니터링 룰에 subuid 범위를 예외로 넣어야 한다.
 
 컨테이너 안에서 매핑 범위 밖 UID 의 파일을 보면 소유자가 `65534`(`nobody`)로 나온다. `/proc/sys/kernel/overflowuid` 값이다. 호스트 root 소유 파일이 컨테이너 안에서 `nobody:nogroup` 으로 보이면 정상이다.
 
 ## 세 가지 방식 비교
+
+아래 도식은 daemon 권한과 쿠버네티스 여부에 따라 세 방식 중 어느 쪽으로 가는지를 보여준다.
 
 ```mermaid
 flowchart TD
@@ -135,7 +159,11 @@ userns-remap 과 rootless 는 daemon 이 누구냐에서 갈린다. userns-remap
 
 켜자마자 부딪히는 것들이 있다.
 
-**기존 이미지와 컨테이너가 사라진 것처럼 보인다.** daemon 데이터 디렉토리가 `/var/lib/docker/165536.165536/` 처럼 매핑된 UID.GID 이름의 하위 디렉토리로 바뀌기 때문이다. 지워진 게 아니다. 옵션을 끄면 원래 디렉토리가 다시 보인다. 켠 직후 `docker images` 가 비어서 당황하고 이미지를 다시 pull 하는 경우가 많은데, 운영 노드라면 레지스트리 장애 시 기동이 안 되는 상황이 될 수 있어서 미리 알아야 한다.
+**기존 이미지와 컨테이너가 사라진 것처럼 보인다.** daemon 데이터 디렉토리가 `/var/lib/docker/165536.165536/` 처럼 매핑된 UID.GID 이름의 하위 디렉토리로 바뀌기 때문이다.
+
+지워진 게 아니다. 옵션을 끄면 원래 디렉토리가 다시 보인다.
+
+켠 직후 `docker images` 가 비어서 당황하고 이미지를 다시 pull 하는 경우가 많은데, 운영 노드라면 레지스트리 장애 시 기동이 안 되는 상황이 될 수 있어서 미리 알아야 한다.
 
 **호스트 네임스페이스를 공유하는 옵션이 안 먹는다.** `--privileged`, `--pid=host`, `--network=host`, 호스트와 공유하는 `--ipc` 는 user namespace 와 같이 쓸 수 없다. 모니터링 에이전트, CNI, 노드 익스포터처럼 이런 옵션이 필요한 컨테이너는 `--userns=host` 로 해당 컨테이너만 매핑에서 뺀다.
 
@@ -147,7 +175,11 @@ docker run --userns=host --pid=host --privileged mynodeagent
 
 ## rootless Docker 와 Podman 에서 막히는 것들
 
-Docker 는 `dockerd-rootless-setuptool.sh install` 로 사용자 단위 systemd 서비스를 만든다. 소켓은 `/run/user/<UID>/docker.sock` 이고 `DOCKER_HOST` 를 그쪽으로 지정해야 한다. 로그아웃하면 사용자 세션과 함께 daemon 이 죽기 때문에 서버에서는 `loginctl enable-linger <사용자>` 가 필요하다. CI runner 용 계정에서 이걸 빼먹으면 작업이 없는 새벽에 daemon 이 내려가 있다가 첫 빌드가 `Cannot connect to the Docker daemon` 으로 실패한다. Podman 은 daemon 이 없어서 이 문제가 없다.
+Docker 는 `dockerd-rootless-setuptool.sh install` 로 사용자 단위 systemd 서비스를 만든다. 소켓은 `/run/user/<UID>/docker.sock` 이고 `DOCKER_HOST` 를 그쪽으로 지정해야 한다.
+
+로그아웃하면 사용자 세션과 함께 daemon 이 죽기 때문에 서버에서는 `loginctl enable-linger <사용자>` 가 필요하다.
+
+CI runner 용 계정에서 이걸 빼먹으면 작업이 없는 새벽에 daemon 이 내려가 있다가 첫 빌드가 `Cannot connect to the Docker daemon` 으로 실패한다. Podman 은 daemon 이 없어서 이 문제가 없다.
 
 Podman 에서 `/etc/subuid` 를 고친 뒤에는 `podman system migrate` 를 실행해야 새 범위로 pause 프로세스가 다시 뜬다. 안 하면 파일을 고쳤는데 `uid_map` 이 그대로다.
 
@@ -166,7 +198,9 @@ systemctl --user restart docker
 # 3. 80 은 앞단 프록시/방화벽 리다이렉트가 받고, 컨테이너는 8080 에 둔다
 ```
 
-1번은 그 호스트의 모든 일반 사용자 프로세스가 낮은 포트를 열 수 있게 한다. 공유 서버에서는 같은 호스트의 다른 사용자가 443 을 먼저 잡아 서비스를 가로채는 일이 가능해진다. 전용 노드가 아니면 3번이 안전하다. 쿠버네티스에서는 `net.ipv4.ip_unprivileged_port_start` 가 Pod 단위로 설정할 수 있는 안전한 sysctl 이라서, 호스트 설정을 건드릴 필요 없이 `securityContext.sysctls` 로 해결된다.
+1번은 그 호스트의 모든 일반 사용자 프로세스가 낮은 포트를 열 수 있게 한다. 공유 서버에서는 같은 호스트의 다른 사용자가 443 을 먼저 잡아 서비스를 가로채는 일이 가능해진다.
+
+전용 노드가 아니면 3번이 안전하다. 쿠버네티스에서는 `net.ipv4.ip_unprivileged_port_start` 가 Pod 단위로 설정할 수 있는 안전한 sysctl 이라서, 호스트 설정을 건드릴 필요 없이 `securityContext.sysctls` 로 해결된다.
 
 ### ping
 
@@ -189,13 +223,21 @@ rootless 에서 `--memory`, `--cpus` 가 무시되거나 경고가 뜬다. 일�
 Delegate=cpu cpuset io memory pids
 ```
 
-적용 후 `systemctl daemon-reload` 와 사용자 세션 재시작이 필요하다. 확인은 `cat /sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/cgroup.controllers` 에 원하는 컨트롤러가 있는지 본다. cgroup v1 호스트에서는 rootless 자원 제한이 지원되지 않는다. 메모리 제한이 안 걸린 채로 운영에 나가면 한 컨테이너의 누수가 호스트 OOM 으로 번진다. `docker stats` 의 LIMIT 칸이 호스트 전체 메모리로 나오는지 배포 전에 본다.
+적용 후 `systemctl daemon-reload` 와 사용자 세션 재시작이 필요하다. 확인은 `cat /sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/cgroup.controllers` 에 원하는 컨트롤러가 있는지 본다.
+
+cgroup v1 호스트에서는 rootless 자원 제한이 지원되지 않는다.
+
+메모리 제한이 안 걸린 채로 운영에 나가면 한 컨테이너의 누수가 호스트 OOM 으로 번진다. `docker stats` 의 LIMIT 칸이 호스트 전체 메모리로 나오는지 배포 전에 본다.
 
 ### 스토리지
 
 rootless 에서 이미지 레이어를 겹치는 방법은 세 가지다. 커널의 overlayfs 를 그대로 쓰는 native overlay, 사용자 공간 파일시스템인 fuse-overlayfs, 겹치지 않고 레이어마다 통째로 복사하는 vfs.
 
-native overlay 는 일반 사용자가 user namespace 안에서 overlayfs 를 마운트할 수 있어야 하고, 이게 커널 5.11 부터 되는 것으로 알려져 있다. Ubuntu 등 일부 배포판은 그 전에도 자체 패치로 지원했다. 오래된 커널이면 fuse-overlayfs 로 떨어지는데, 파일 I/O 가 FUSE 를 거쳐 사용자 공간 프로세스를 왕복하므로 `npm install` 처럼 작은 파일을 많이 쓰는 빌드에서 차이가 난다. vfs 는 레이어를 통째로 복사해서 디스크를 많이 쓰고 이미지 pull 도 눈에 띄게 느려서 마지막 수단이다.
+native overlay 는 일반 사용자가 user namespace 안에서 overlayfs 를 마운트할 수 있어야 하고, 이게 커널 5.11 부터 되는 것으로 알려져 있다. Ubuntu 등 일부 배포판은 그 전에도 자체 패치로 지원했다.
+
+오래된 커널이면 fuse-overlayfs 로 떨어지는데, 파일 I/O 가 FUSE 를 거쳐 사용자 공간 프로세스를 왕복하므로 `npm install` 처럼 작은 파일을 많이 쓰는 빌드에서 차이가 난다.
+
+vfs 는 레이어를 통째로 복사해서 디스크를 많이 쓰고 이미지 pull 도 눈에 띄게 느려서 마지막 수단이다.
 
 ```bash
 docker info --format '{{.Driver}}'
@@ -224,7 +266,13 @@ flowchart LR
 
 컨테이너 → 외부 요청의 지연과 처리량이 rootful bridge 보다 나쁘다. 내부 API 호출 위주의 서비스는 체감이 적지만, 컨테이너가 큰 이미지를 pull 하거나 DB 로 대량 쿼리를 보내는 경우 차이가 난다. 실제 수치는 호스트와 kernel 에 따라 달라서 문서에 못 박을 수 없고, 이전하기 전에 같은 워크로드를 rootful 과 rootless 에서 돌려 비교해야 한다.
 
-들어오는 요청이 더 문제다. 포트 퍼블리시를 처리하는 방식에 따라 컨테이너가 보는 클라이언트 IP 가 달라진다. rootless Docker 기본 포트 드라이버(builtin)에서는 접속 로그의 출발지 IP 가 실제 클라이언트가 아니라 내부 주소(`172.x` 또는 `127.0.0.1`)로 찍히는 경우가 있다. 접근 제어나 rate limit 이 IP 를 기준으로 하면 모든 요청이 같은 주소로 보여 한 번에 차단된다. slirp4netns 포트 드라이버로 바꾸면 출발지 IP 가 보존되지만 처리량이 떨어진다. 클라이언트 IP 가 중요한 서비스는 앞단 로드밸런서가 `X-Forwarded-For` 나 PROXY protocol 로 넘기게 하고, 컨테이너 쪽에서 포트 드라이버에 의존하지 않는 게 낫다.
+들어오는 요청이 더 문제다. 포트 퍼블리시를 처리하는 방식에 따라 컨테이너가 보는 클라이언트 IP 가 달라진다.
+
+rootless Docker 기본 포트 드라이버(builtin)에서는 접속 로그의 출발지 IP 가 실제 클라이언트가 아니라 내부 주소(`172.x` 또는 `127.0.0.1`)로 찍히는 경우가 있다.
+
+접근 제어나 rate limit 이 IP 를 기준으로 하면 모든 요청이 같은 주소로 보여 한 번에 차단된다. slirp4netns 포트 드라이버로 바꾸면 출발지 IP 가 보존되지만 처리량이 떨어진다.
+
+클라이언트 IP 가 중요한 서비스는 앞단 로드밸런서가 `X-Forwarded-For` 나 PROXY protocol 로 넘기게 하고, 컨테이너 쪽에서 포트 드라이버에 의존하지 않는 게 낫다.
 
 ## 볼륨 마운트에서 소유권이 꼬이는 문제
 
@@ -255,7 +303,11 @@ sequenceDiagram
 
 위쪽 절반은 쓰기가 막히는 과정이고, 아래쪽 절반은 `chown` 으로 풀었더니 이번엔 호스트 사용자가 자기 디렉토리를 못 쓰게 되는 반전이다.
 
-앱은 컨테이너 안에서는 UID 1000 이지만 호스트 커널은 100999 로 본다. `./data` 의 소유자는 호스트 1000 이라서 100999 는 소유자도 그룹도 아닌 other 다. 컨테이너 root 는 호스트 1000 이라서 소유자 권한을 가지고, 그래서 root 로 뜬 컨테이너는 멀쩡히 쓴다. "root 로 하면 되는데 USER 를 붙이니 안 된다"는 증상이 이 구조 때문에 생긴다. 이것 때문에 권한을 `chmod 777` 로 열어 버리는 사람이 많다. user namespace 의 이점을 스스로 없애는 선택이다.
+앱은 컨테이너 안에서는 UID 1000 이지만 호스트 커널은 100999 로 본다. `./data` 의 소유자는 호스트 1000 이라서 100999 는 소유자도 그룹도 아닌 other 다.
+
+컨테이너 root 는 호스트 1000 이라서 소유자 권한을 가지고, 그래서 root 로 뜬 컨테이너는 멀쩡히 쓴다. "root 로 하면 되는데 USER 를 붙이니 안 된다"는 증상이 이 구조 때문에 생긴다.
+
+이것 때문에 권한을 `chmod 777` 로 열어 버리는 사람이 많다. user namespace 의 이점을 스스로 없애는 선택이다.
 
 해결 방법은 상황별로 나뉜다.
 
@@ -289,7 +341,9 @@ potentially insufficient UIDs or GIDs available in user namespace
 (requested 0:42 for /etc/shadow): Check /etc/subuid and /etc/subgid
 ```
 
-이미지 레이어 안에 `shadow` 그룹(GID 42) 소유 파일이 있는데, 사용자가 쓸 수 있는 GID 범위에 42 가 매핑돼 있지 않은 경우다. `/etc/subgid` 항목이 없거나, `newuidmap` 이 setuid 가 아니라서 UID 한 개만 매핑된 상태에서 나온다. `uidmap` 패키지 설치와 `/etc/subuid`, `/etc/subgid` 항목을 확인하고, Podman 은 `podman system migrate` 로 설정을 다시 읽힌다.
+이미지 레이어 안에 `shadow` 그룹(GID 42) 소유 파일이 있는데, 사용자가 쓸 수 있는 GID 범위에 42 가 매핑돼 있지 않은 경우다. `/etc/subgid` 항목이 없거나, `newuidmap` 이 setuid 가 아니라서 UID 한 개만 매핑된 상태에서 나온다.
+
+`uidmap` 패키지 설치와 `/etc/subuid`, `/etc/subgid` 항목을 확인하고, Podman 은 `podman system migrate` 로 설정을 다시 읽힌다.
 
 ## 쿠버네티스에서 hostUsers: false
 
@@ -332,7 +386,11 @@ flowchart LR
 - 노드의 `/etc/subuid`, `/etc/subgid` 에 `kubelet` 사용자 항목이 있어야 하고, 범위가 `65536 × 노드 최대 Pod 수` 이상이어야 한다.
 - `hostNetwork`, `hostPID`, `hostIPC` 를 쓰는 Pod 은 `hostUsers: false` 를 함께 쓸 수 없다.
 
-켜는 순간 부딪히는 것은 볼륨이다. Pod 이 쓰는 PV 의 파일 소유자는 호스트 UID 기준이고 Pod 의 UID 범위는 그것과 어긋난다. 쿠버네티스는 이를 idmapped mount 로 풀어 호스트의 소유자를 Pod 의 UID 로 바꿔 보여 주는데, 모든 볼륨 타입이 지원하는 것은 아니다. 스토리지 드라이버, 파일시스템, 커널 조합에서 마운트가 실패하는 경우가 있어서 상태를 가진 워크로드(DB, 큐)는 스테이징 클러스터에서 먼저 PV 를 붙여 본다.
+켜는 순간 부딪히는 것은 볼륨이다. Pod 이 쓰는 PV 의 파일 소유자는 호스트 UID 기준이고 Pod 의 UID 범위는 그것과 어긋난다.
+
+쿠버네티스는 이를 idmapped mount 로 풀어 호스트의 소유자를 Pod 의 UID 로 바꿔 보여 주는데, 모든 볼륨 타입이 지원하는 것은 아니다.
+
+스토리지 드라이버, 파일시스템, 커널 조합에서 마운트가 실패하는 경우가 있어서 상태를 가진 워크로드(DB, 큐)는 스테이징 클러스터에서 먼저 PV 를 붙여 본다.
 
 확인은 Pod 안에서 `uid_map` 을 보면 된다.
 
@@ -344,7 +402,9 @@ kubectl exec api -- cat /proc/self/uid_map
 
 ## CI runner 를 docker.sock 에서 옮길 때
 
-CI 에서 이미지 빌드를 위해 `/var/run/docker.sock` 을 마운트하면 빌드 스크립트 하나가 호스트 root 를 가진 것과 같다. PR 의 빌드 스크립트를 외부 기여자가 수정할 수 있는 저장소라면 그대로 호스트 장악 경로다. 대안은 rootless Docker 를 runner 호스트에 두거나, 컨테이너 안에서 도는 rootless 빌더(BuildKit rootless, Podman/Buildah)로 바꾸는 것이다.
+CI 에서 이미지 빌드를 위해 `/var/run/docker.sock` 을 마운트하면 빌드 스크립트 하나가 호스트 root 를 가진 것과 같다. PR 의 빌드 스크립트를 외부 기여자가 수정할 수 있는 저장소라면 그대로 호스트 장악 경로다.
+
+대안은 rootless Docker 를 runner 호스트에 두거나, 컨테이너 안에서 도는 rootless 빌더(BuildKit rootless, Podman/Buildah)로 바꾸는 것이다.
 
 두 경로에서 빌드 스크립트가 탈취됐을 때 어디까지 열리는지 비교한 그림이다. 소켓 뒤의 daemon 이 누구 권한이냐가 갈림길이다.
 
@@ -362,20 +422,46 @@ flowchart LR
     end
 ```
 
-[Container Security](Container_Security.md) 의 마지막 절에는 "kaniko 같은 rootless 빌드 도구"라고 적혀 있는데 정확히는 다르다. kaniko 는 Docker daemon 이 필요 없는(daemonless) 빌더이지 rootless 가 아니다. 공식 executor 이미지는 컨테이너 안에서 UID 0 으로 돌면서 자기 루트 파일시스템 위에 이미지를 푼다. docker.sock 은 없앴지만 컨테이너 root 는 그대로이므로, 이 Pod 에 `hostUsers: false` 를 붙이거나 노드를 격리해서 쓰는 식으로 같이 막아야 한다. 또 kaniko 의 업스트림 저장소는 유지보수 상태가 바뀌었다는 안내가 있어서, 새로 도입하기 전에 현재 상태를 확인해야 한다.
+[Container Security](Container_Security.md) 의 마지막 절에는 "kaniko 같은 rootless 빌드 도구"라고 적혀 있는데 정확히는 다르다. kaniko 는 Docker daemon 이 필요 없는(daemonless) 빌더이지 rootless 가 아니다.
+
+공식 executor 이미지는 컨테이너 안에서 UID 0 으로 돌면서 자기 루트 파일시스템 위에 이미지를 푼다. docker.sock 은 없앴지만 컨테이너 root 는 그대로이므로, 이 Pod 에 `hostUsers: false` 를 붙이거나 노드를 격리해서 쓰는 식으로 같이 막아야 한다.
+
+또 kaniko 의 업스트림 저장소는 유지보수 상태가 바뀌었다는 안내가 있어서, 새로 도입하기 전에 현재 상태를 확인해야 한다.
 
 ### 옮기면서 겪는 일
 
-**BuildKit rootless 는 /proc 마운트 때문에 보안 프로파일을 풀어야 한다.** `moby/buildkit:rootless` 이미지는 UID 1000 으로 돌고, 빌드 단계마다 새 `/proc` 을 마운트한다. 쿠버네티스 기본 seccomp, AppArmor 프로파일은 이 마운트를 막는다. 그래서 공식 예제가 Pod 에 `seccompProfile: Unconfined` 와 AppArmor unconfined 를 쓴다. 프로파일을 푸는 대신 `--oci-worker-no-process-sandbox` 를 쓰는 방법이 있는데, 빌드 컨테이너가 서로의 프로세스를 볼 수 있게 되는 대가가 있다. 보안 때문에 옮겼는데 프로파일을 푼 컨테이너가 남는 셈이라, 어느 쪽을 택해도 빌드 전용 노드 풀에서 돌린다. `hostUsers: false` 를 쓸 수 있는 클러스터면 프로세스 샌드박스를 끄지 않아도 되는 경로가 열린다.
+**BuildKit rootless 는 /proc 마운트 때문에 보안 프로파일을 풀어야 한다.** `moby/buildkit:rootless 이미지는 UID 1000 으로 돌고, 빌드 단계마다 새 `/proc` 을 마운트한다.
 
-**스토리지 경로가 overlay 위의 overlay 가 된다.** 컨테이너 쓰기 레이어에서 BuildKit 이 overlayfs 를 쓰려 하면 실패하고 느린 snapshotter 로 떨어진다. BuildKit 데이터 디렉토리(`~/.local/share/buildkit`)에 `emptyDir` 를 마운트한다. 이걸 빼먹으면 빌드가 되긴 하지만 평소보다 훨씬 오래 걸리는 형태로 나타나서 원인을 찾기 어렵다.
+쿠버네티스 기본 seccomp, AppArmor 프로파일은 이 마운트를 막는다. 그래서 공식 예제가 Pod 에 `seccompProfile: Unconfined` 와 AppArmor unconfined 를 쓴다.
 
-**빌드 캐시가 사라진다.** docker.sock 방식은 호스트 daemon 이 캐시를 쥐고 있어서 작업 사이에 레이어 캐시가 유지됐다. 매 작업이 새 Pod 에서 뜨는 rootless 빌더에서는 캐시가 없다. 레지스트리를 캐시 저장소로 쓰는 `--export-cache type=registry`, `--import-cache type=registry` 로 옮기는 작업이 같이 따라온다. 이걸 안 하고 옮기면 파이프라인 시간이 갑자기 눈에 띄게 늘어난다.
+프로파일을 푸는 대신 `--oci-worker-no-process-sandbox` 를 쓰는 방법이 있는데, 빌드 컨테이너가 서로의 프로세스를 볼 수 있게 되는 대가가 있다.
+
+보안 때문에 옮겼는데 프로파일을 푼 컨테이너가 남는 셈이라, 어느 쪽을 택해도 빌드 전용 노드 풀에서 돌린다. `hostUsers: false` 를 쓸 수 있는 클러스터면 프로세스 샌드박스를 끄지 않아도 되는 경로가 열린다.
+
+**스토리지 경로가 overlay 위의 overlay 가 된다.** 컨테이너 쓰기 레이어에서 BuildKit 이 overlayfs 를 쓰려 하면 실패하고 느린 snapshotter 로 떨어진다.
+
+BuildKit 데이터 디렉토리(`~/.local/share/buildkit`)에 `emptyDir` 를 마운트한다. 이걸 빼먹으면 빌드가 되긴 하지만 평소보다 훨씬 오래 걸리는 형태로 나타나서 원인을 찾기 어렵다.
+
+**빌드 캐시가 사라진다.** docker.sock 방식은 호스트 daemon 이 캐시를 쥐고 있어서 작업 사이에 레이어 캐시가 유지됐다.
+
+매 작업이 새 Pod 에서 뜨는 rootless 빌더에서는 캐시가 없다.
+
+레지스트리를 캐시 저장소로 쓰는 `--export-cache type=registry`, `--import-cache type=registry` 로 옮기는 작업이 같이 따라온다. 이걸 안 하고 옮기면 파이프라인 시간이 갑자기 눈에 띄게 늘어난다.
 
 **러너 계정의 subuid.** 호스트에 rootless Docker 를 두는 방식에서는 runner 를 돌리는 서비스 계정에 `/etc/subuid`, `/etc/subgid` 항목과 `loginctl enable-linger` 가 필요하다. 시스템 계정(`useradd -r`)으로 만들어 둔 runner 계정은 항목이 없다. 새 계정을 일반 사용자로 만드는 쪽이 간단하다.
 
-**빌드 스크립트의 가정이 깨진다.** `docker run -v $PWD:/src` 로 소스를 마운트해 테스트를 도는 단계가 있으면 앞의 볼륨 소유권 문제가 그대로 나온다. 산출물(`dist/`, 커버리지 리포트)이 컨테이너 UID 로 만들어져서 다음 단계에서 호스트 사용자가 못 지우는 경우도 있다. runner 워크스페이스 정리가 `Permission denied` 로 실패하는 증상이면 이것이다. 정리 단계를 `podman unshare rm -rf` 또는 컨테이너 안 `rm` 으로 바꿔야 한다.
+**빌드 스크립트의 가정이 깨진다.** `docker run -v $PWD:/src` 로 소스를 마운트해 테스트를 도는 단계가 있으면 앞의 볼륨 소유권 문제가 그대로 나온다.
 
-**docker-in-docker 를 쓰는 테스트.** Testcontainers 처럼 테스트가 컨테이너를 직접 띄우는 경우가 가장 큰 변경이다. docker.sock 이 없으면 테스트 코드가 `unix:///var/run/docker.sock` 을 못 찾는다. rootless 소켓 경로를 `DOCKER_HOST` 로 넘기고 소켓을 마운트해야 하는데, 그러면 소켓을 마운트하는 구조가 남는다. 다만 이 소켓은 rootless daemon 의 것이라서 뚫려도 호스트 root 가 아니라 runner 사용자 권한까지만 열린다. 보안 목표가 호스트 root 차단이라면 달성한 것이고, runner 사용자의 자격증명(레지스트리 토큰 등)까지 막는 것이 목표라면 그 계정에 비밀을 두지 않는 별도 설계가 필요하다.
+산출물(`dist/`, 커버리지 리포트)이 컨테이너 UID 로 만들어져서 다음 단계에서 호스트 사용자가 못 지우는 경우도 있다. runner 워크스페이스 정리가 `Permission denied` 로 실패하는 증상이면 이것이다.
+
+정리 단계를 `podman unshare rm -rf` 또는 컨테이너 안 `rm` 으로 바꿔야 한다.
+
+**docker-in-docker 를 쓰는 테스트.** Testcontainers 처럼 테스트가 컨테이너를 직접 띄우는 경우가 가장 큰 변경이다.
+
+docker.sock 이 없으면 테스트 코드가 `unix:///var/run/docker.sock` 을 못 찾는다. rootless 소켓 경로를 `DOCKER_HOST` 로 넘기고 소켓을 마운트해야 하는데, 그러면 소켓을 마운트하는 구조가 남는다.
+
+다만 이 소켓은 rootless daemon 의 것이라서 뚫려도 호스트 root 가 아니라 runner 사용자 권한까지만 열린다.
+
+보안 목표가 호스트 root 차단이라면 달성한 것이고, runner 사용자의 자격증명(레지스트리 토큰 등)까지 막는 것이 목표라면 그 계정에 비밀을 두지 않는 별도 설계가 필요하다.
 
 이전 순서는 영향이 작은 쪽부터 잡는다. 이미지만 빌드하는 파이프라인을 BuildKit rootless 로 먼저 옮기고, 소켓에 의존하는 통합 테스트 파이프라인은 전용 runner 로 격리한 뒤에 마지막으로 처리한다. 전 파이프라인을 한 번에 옮기면 어느 단계가 어떤 가정을 깼는지 분리해서 보기 어렵다.
