@@ -1,7 +1,7 @@
 ---
 title: 공급망 공격 방어
 tags: [security, ci-cd, devops, linux]
-updated: 2026-10-01
+updated: 2026-12-12
 ---
 
 # 공급망 공격 방어
@@ -90,7 +90,9 @@ CI에서 이 명령으로 high 이상의 취약점이 발견되면 빌드를 실
 
 2021년에 Alex Birsan이 공개한 기법이다. 한 줄로 요약하면 **"공개 저장소에 사내 패키지명과 같은 이름으로 더 높은 버전의 악성 패키지를 올리면, 빌드 시스템이 공개 저장소 쪽을 받아간다"** 는 공격이다.
 
-회사가 사내용으로 `@mycorp/billing` 같은 npm 패키지를 사내 레지스트리에 올려뒀다고 치자. `package.json`에는 `"@mycorp/billing": "^1.0.0"`이라고 적혀 있다. 공격자가 공개 npm에 동일 이름으로 `99.9.9` 버전을 올린다. npm은 사내 레지스트리와 공개 레지스트리를 모두 보고 더 높은 버전을 선택한다. 빌드 머신이 공개 레지스트리의 악성 코드를 가져와 실행한다.
+회사가 사내용으로 `@mycorp/billing` 같은 npm 패키지를 사내 레지스트리에 올려뒀다고 치자. `package.json`에는 `"@mycorp/billing": "^1.0.0"`이라고 적혀 있다. 공격자가 공개 npm에 동일 이름으로 `99.9.9` 버전을 올린다.
+
+npm은 사내 레지스트리와 공개 레지스트리를 모두 보고 더 높은 버전을 선택한다. 빌드 머신이 공개 레지스트리의 악성 코드를 가져와 실행한다.
 
 Birsan은 이 기법으로 마이크로소프트, 애플, 페이팔, 우버, 테슬라 등 35개 기업의 내부 시스템에 침투를 성공시켰다. 단순한 PoC가 아니라 실제로 동작하는 공격이라는 게 충격적이었다.
 
@@ -129,7 +131,9 @@ registry=https://registry.npmjs.org
 
 이렇게 해두면 `@mycorp/*`는 항상 사내 레지스트리에서만 받는다. 추가로 공개 npm에 `@mycorp` scope를 등록해서 공격자가 같은 scope로 패키지를 올리지 못하게 막는다.
 
-PyPI는 scope 개념이 없어서 더 까다롭다. Artifactory나 Nexus 같은 사내 레지스트리에서 **공개 PyPI를 미러링하되, 사내 패키지명과 충돌하면 사내 쪽을 우선하도록** 설정한다. `pip`의 `--index-url` 한 개만 사용하고, `--extra-index-url`은 절대 쓰지 않는 게 핵심이다. extra-index-url은 두 인덱스에서 더 높은 버전을 고르기 때문에 dependency confusion에 그대로 노출된다.
+PyPI는 scope 개념이 없어서 더 까다롭다. Artifactory나 Nexus 같은 사내 레지스트리에서 **공개 PyPI를 미러링하되, 사내 패키지명과 충돌하면 사내 쪽을 우선하도록** 설정한다.
+
+`pip`의 `--index-url` 한 개만 사용하고, `--extra-index-url`은 절대 쓰지 않는 게 핵심이다. extra-index-url은 두 인덱스에서 더 높은 버전을 고르기 때문에 dependency confusion에 그대로 노출된다.
 
 ```ini
 # pip.conf
@@ -138,7 +142,7 @@ index-url = https://pypi.mycorp.internal/simple
 # extra-index-url 사용 금지
 ```
 
-내부 레지스트리에서 외부 패키지가 필요하면 사내 미러를 통해서만 받도록 한다. 사내 미러는 화이트리스트 방식으로 운영하면 더 안전하다.
+내부 레지스트리에서 외부 패키지가 필요하면 사내 미러로만 받도록 한다. 사내 미러는 화이트리스트 방식으로 운영하면 더 안전하다.
 
 ---
 
@@ -150,7 +154,9 @@ index-url = https://pypi.mycorp.internal/simple
 
 ### 실제 사고 패턴
 
-PyPI에는 `requets`, `python-dateutil` 대신 `python-dateutill`, `urllib3` 대신 `urlib3` 같은 변종 패키지가 끊임없이 올라온다. 이런 패키지는 보통 정상 패키지와 동일한 코드를 그대로 복사한 다음 `setup.py` 안에 한두 줄의 악성 코드를 끼워 넣는다. `setup.py`는 설치 시점에 실행되기 때문에 `pip install`만 해도 코드가 돈다.
+PyPI에는 `requets`, `python-dateutil` 대신 `python-dateutill`, `urllib3` 대신 `urlib3` 같은 변종 패키지가 끊임없이 올라온다. 이런 패키지는 보통 정상 패키지와 동일한 코드를 그대로 복사한 다음 `setup.py` 안에 한두 줄의 악성 코드를 끼워 넣는다.
+
+`setup.py`는 설치 시점에 실행되기 때문에 `pip install`만 해도 코드가 돈다.
 
 npm도 마찬가지다. `lodash` 대신 `lodahs`, `cross-env` 대신 `cross-env.js` 같은 변종이 있었다. 2017년 `crossenv`라는 패키지는 환경변수와 npm 토큰을 외부 서버로 빼돌렸다. 설치 직후 `postinstall` 스크립트가 실행돼 `.env`에 적힌 값들이 공격자 서버로 날아갔다.
 
@@ -178,7 +184,9 @@ npm도 마찬가지다. `lodash` 대신 `lodahs`, `cross-env` 대신 `cross-env.
 
 ### colors와 faker.js (2022)
 
-event-stream과 성격이 다른 사고다. 2022년 1월, `colors.js`와 `faker.js`의 메인테이너 Marak Squires가 두 패키지를 의도적으로 망가뜨렸다. `colors` 5.0.0을 게시했는데, 이 버전은 터미널 출력에 무한 루프로 "AMERICA" 텍스트와 자유의 여신상 기호를 계속 출력했다. "포춘 500 기업들이 무상 노동으로 수익을 취한다"는 불만을 공개적으로 밝혔다.
+event-stream과 성격이 다른 사고다. 2022년 1월, `colors.js`와 `faker.js`의 메인테이너 Marak Squires가 두 패키지를 의도적으로 망가뜨렸다. `colors` 5.0.0을 게시했는데, 이 버전은 터미널 출력에 무한 루프로 "AMERICA" 텍스트와 자유의 여신상 기호를 계속 출력했다.
+
+"포춘 500 기업들이 무상 노동으로 수익을 취한다"는 불만을 공개적으로 밝혔다.
 
 `colors.js`는 주간 다운로드 수천만 건이었다. `aws-cdk` SDK를 포함한 수많은 패키지가 영향을 받았다. CI 파이프라인이 깨졌고, 일부 운영 환경에서 서비스가 startup 단계에서 멈췄다.
 
@@ -200,7 +208,9 @@ event-stream은 지친 메인테이너에게 "내가 맡겠다"고 접근한 사
 
 ### 사고 타임라인
 
-`xz`는 Lasse Collin이 혼자 관리하던 프로젝트다. 2021~2022년에 "Jia Tan"이라는 계정이 패치를 보내기 시작했고, 같은 시기 메일링 리스트에서 다른 계정들이 릴리스가 늦다고 Collin을 압박했다. Collin이 개인 사정과 번아웃을 언급한 뒤 Jia Tan이 공동 메인테이너 권한을 받았고, 2023년에는 Jia Tan이 직접 릴리스를 내기 시작했다. 백도어가 들어간 버전은 2024년 2월 24일의 5.6.0과 3월 9일의 5.6.1이다.
+`xz`는 Lasse Collin이 혼자 관리하던 프로젝트다. 2021~2022년에 "Jia Tan"이라는 계정이 패치를 보내기 시작했고, 같은 시기 메일링 리스트에서 다른 계정들이 릴리스가 늦다고 Collin을 압박했다. Collin이 개인 사정과 번아웃을 언급한 뒤 Jia Tan이 공동 메인테이너 권한을 받았고, 2023년에는 Jia Tan이 직접 릴리스를 내기 시작했다.
+
+백도어가 들어간 버전은 2024년 2월 24일의 5.6.0과 3월 9일의 5.6.1이다. 아래 도식은 이 과정을 위에서 아래로 시간순으로 보여준다.
 
 ```mermaid
 flowchart TD
@@ -217,13 +227,25 @@ flowchart TD
 
 저장소의 소스 코드는 깨끗했다. 백도어를 만드는 `m4` 매크로(`build-to-host.m4`)가 GitHub 저장소가 아니라 **릴리스 tarball에만** 들어 있었다. 이 매크로가 테스트용 바이너리 파일 안에 숨긴 데이터를 꺼내 빌드 중에 `liblzma`에 끼워 넣었다. 소스 리뷰나 저장소 diff 검사로는 보이지 않는 경로다.
 
-동작은 sshd 쪽에서 일어난다. 일부 배포판은 sshd에 systemd 알림 기능을 패치로 붙이는데, 그 때문에 sshd가 `libsystemd`를 거쳐 `liblzma`를 같은 프로세스로 불러온다. 악성 코드는 로드 시점에 IFUNC 메커니즘으로 `RSA_public_decrypt`를 가로채서, 특정 키로 서명된 접속 요청에는 인증을 건너뛰게 했다. 빌드 조건도 x86-64 리눅스에서 deb/rpm 패키지를 만들 때로 좁혀 두었다. 조건이 좁을수록 우연히 걸릴 확률이 낮다.
+동작은 sshd 쪽에서 일어난다. 일부 배포판은 sshd에 systemd 알림 기능을 패치로 붙이는데, 그 때문에 sshd가 `libsystemd`를 거쳐 `liblzma`를 같은 프로세스로 불러온다.
 
-발견 경위는 도구가 아니라 사람의 의심이었다. Freund는 Debian sid에서 PostgreSQL 성능을 측정하다가 ssh 로그인에 CPU가 평소보다 쓰이고 지연이 늘어난 것을 이상하게 여겼고, valgrind 오류까지 확인한 뒤 원인을 `liblzma`로 좁혔다. 자동화된 취약점 스캐너, SBOM, 서명 검증 어느 것도 이걸 잡지 못했다. 정식 메인테이너가 정식 경로로 낸 릴리스였기 때문이다. 원문 보고는 [oss-security 공지](https://www.openwall.com/lists/oss-security/2024/03/29/4)에 있고, 사고별 점검 항목은 [최근 보안사고 사례 2021~2025](Recent_Security_Incidents.md)에 정리했다.
+악성 코드는 로드 시점에 IFUNC 메커니즘으로 `RSA_public_decrypt`를 가로채서, 특정 키로 서명된 접속 요청에는 인증을 건너뛰게 했다. 빌드 조건도 x86-64 리눅스에서 deb/rpm 패키지를 만들 때로 좁혀 두었다. 조건이 좁을수록 우연히 걸릴 확률이 낮다.
+
+발견 경위는 도구가 아니라 사람의 의심이었다. Freund는 Debian sid에서 PostgreSQL 성능을 측정하다가 ssh 로그인에 CPU가 평소보다 쓰이고 지연이 늘어난 것을 이상하게 여겼고, valgrind 오류까지 확인한 뒤 원인을 `liblzma`로 좁혔다.
+
+자동화된 취약점 스캐너, SBOM, 서명 검증 어느 것도 이걸 잡지 못했다. 정식 메인테이너가 정식 경로로 낸 릴리스였기 때문이다.
+
+원문 보고는 [oss-security 공지](https://www.openwall.com/lists/oss-security/2024/03/29/4)에 있고, 사고별 점검 항목은 [최근 보안사고 사례 2021~2025](Recent_Security_Incidents.md)에 정리했다.
 
 ### 이 사고에서 방어 쪽이 가져갈 것
 
-서명은 서명한 주체만 증명한다. 이 사고에서는 그 주체가 이미 신뢰를 얻은 상태였으니 서명 검증으로는 걸러지지 않는다. 막을 수 있는 지점은 세 군데다. 첫째, tarball로 받아 빌드하는 의존성은 git 태그의 소스와 tarball을 비교한다. `configure`나 `*.m4` 같은 빌드 스크립트가 저장소에 없는 파일이면 의심 신호다. 둘째, 개발 채널 배포판(sid, Rawhide)이나 `latest` 태그 이미지를 운영 베이스로 쓰지 않는다. 이번 사고의 피해가 개발 채널에 머문 이유가 이것이다. 셋째, 메인테이너가 한 명이고 최근 권한이 바뀐 핵심 라이브러리는 별도 감시 대상으로 둔다.
+서명은 서명한 주체만 증명한다. 이 사고에서는 그 주체가 이미 신뢰를 얻은 상태였으니 서명 검증으로는 걸러지지 않는다. 막을 수 있는 지점은 세 군데다.
+
+첫째, tarball로 받아 빌드하는 의존성은 git 태그의 소스와 tarball을 비교한다. `configure`나 `*.m4` 같은 빌드 스크립트가 저장소에 없는 파일이면 의심 신호다.
+
+둘째, 개발 채널 배포판(sid, Rawhide)이나 `latest` 태그 이미지를 운영 베이스로 쓰지 않는다. 이번 사고의 피해가 개발 채널에 머문 이유가 이것이다.
+
+셋째, 메인테이너가 한 명이고 최근 권한이 바뀐 핵심 라이브러리는 별도 감시 대상으로 둔다.
 
 ---
 
@@ -278,7 +300,9 @@ tj-actions와 Shai-Hulud는 이 문서의 OIDC 절에서 다룬 정적 자격증
 
 SBOM이 있는 팀은 빠르게 끝났다. 없는 팀은 빌드를 다시 돌리면서 `mvn dependency:tree | grep log4j-core`를 일일이 실행했다. 자바 외 언어로 작성된 서비스도 점검해야 했다. `Elasticsearch`나 `Logstash`처럼 자바로 만들어진 인프라가 거의 모든 회사 안에 깔려 있었기 때문이다.
 
-방화벽에서 외부로 나가는 LDAP/DNS를 막는 임시 차단(egress filtering)이 첫 단계였다. JVM 옵션으로 `-Dlog4j2.formatMsgNoLookups=true`를 추가하는 임시 패치, 그 다음 log4j-core를 2.17.1 이상으로 업그레이드. 패키징이 자체 jar에 들어 있는 경우엔 jar 안에서 `JndiLookup.class`를 직접 제거하는 워크어라운드도 썼다.
+방화벽에서 외부로 나가는 LDAP/DNS를 막는 임시 차단(egress filtering)이 첫 단계였다. JVM 옵션으로 `-Dlog4j2.formatMsgNoLookups=true`를 추가하는 임시 패치, 그 다음 log4j-core를 2.17.1 이상으로 업그레이드.
+
+패키징이 자체 jar에 들어 있는 경우엔 jar 안에서 `JndiLookup.class`를 직접 제거하는 워크어라운드도 썼다.
 
 ### 이 사고에서 배울 점
 
@@ -380,7 +404,7 @@ pip-compile --generate-hashes requirements.in
 pip install --require-hashes -r requirements.txt
 ```
 
-해시가 없거나 어긋나면 설치가 멈춘다. 사내 미러를 통해 들어오는 패키지에 변조가 있어도 잡힌다.
+해시가 없거나 어긋나면 설치가 멈춘다. 사내 미러로 들어오는 패키지에 변조가 있어도 잡힌다.
 
 ---
 
@@ -494,6 +518,8 @@ Sigstore는 이걸 다시 풀어보려는 시도다. **단기 키(ephemeral key)
 
 ### 동작 흐름
 
+아래 도식은 CI 워크플로우가 서명하고 사용자가 검증하는 순서를 보여준다. 위쪽 절반이 서명, 아래쪽 절반이 검증이다.
+
 ```mermaid
 sequenceDiagram
     participant Dev as CI 워크플로우
@@ -514,7 +540,7 @@ sequenceDiagram
     Rekor->>User: 서명자 OIDC ID 확인
 ```
 
-Fulcio는 단기 인증서를 발급하는 CA다. CI 러너가 OIDC 토큰을 제출하면, Fulcio가 "이 토큰은 진짜로 GitHub Actions에서 mycorp/myrepo의 release.yml 워크플로우가 발급한 것이다"라는 사실을 인증서에 박아준다. 인증서는 10분짜리고 그 안에 서명을 끝낸다. 키는 메모리에서만 살았다 사라진다.
+Fulcio는 단기 인증서를 발급하는 CA다. CI 러너가 OIDC 토큰을 제출하면, Fulcio가 "이 토큰은 진짜로 GitHub Actions에서 mycorp/myrepo의 release.yml 워크플로우가 발급했다"는 사실을 인증서에 박아준다. 인증서는 10분짜리고 그 안에 서명을 끝낸다. 키는 메모리에서만 살았다 사라진다.
 
 Rekor는 투명성 로그다. 모든 서명이 여기 기록된다. 누군가가 우리 패키지에 가짜 서명을 만들어 붙이면, Rekor에 그 기록이 없거나 다른 OIDC ID로 기록돼 있어서 잡힌다.
 
