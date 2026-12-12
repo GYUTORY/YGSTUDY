@@ -1,7 +1,7 @@
 ---
 title: Qwen3-Embedding과 Reranker를 RAG에 붙이기
 tags: [ai, llm, rag, python]
-updated: 2026-10-01
+updated: 2026-12-12
 volatility: high
 ---
 
@@ -63,7 +63,9 @@ Reranker는 0.6B, 4B, 8B가 있고 `config.json` 기준으로 0.6B가 hidden 102
 - 4B: 리랭커를 따로 두지 않고 임베딩 품질로 버티려 할 때 고려한다. 벡터가 2560차원이라 저장소 비용이 같이 커진다.
 - 8B: 쿼리도 같은 8B로 임베딩해야 하므로 모델 크기가 온라인 요청 경로에 그대로 들어온다. 인덱싱만 오프라인에서 8B로 하고 쿼리는 작은 모델로 하는 조합은 안 된다.
 
-"큰 모델이 더 좋다"는 모델 카드 벤치마크로는 사실이지만, 그 수치는 한국어 코퍼스에서 내가 돌린 값이 아니어서 여기 옮기지 않는다. 모델 카드의 MTEB 표는 [Qwen/Qwen3-Embedding-0.6B](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B)에서 볼 수 있다. 크기를 정하려면 자기 질문 100~200개로 0.6B와 4B를 같은 조건에서 돌려 보는 편이 빠르다.
+"큰 모델이 더 좋다"는 모델 카드 벤치마크로는 사실이지만, 그 수치는 한국어 코퍼스에서 내가 돌린 값이 아니어서 여기 옮기지 않는다.
+
+모델 카드의 MTEB 표는 [Qwen/Qwen3-Embedding-0.6B](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B)에서 볼 수 있다. 크기를 정하려면 자기 질문 100~200개로 0.6B와 4B를 같은 조건에서 돌려 보는 편이 빠르다.
 
 ### 저장소 용량
 
@@ -85,7 +87,9 @@ Qwen3-Embedding은 MRL(Matryoshka Representation Learning)로 학습돼서, 벡�
 
 ### 자른 뒤 다시 정규화해야 한다
 
-sentence-transformers에서는 `truncate_dim`을 주면 된다. 그런데 이 모델의 `modules.json`은 Transformer, Pooling, Normalize 순서다. 정규화가 풀 차원에서 먼저 일어나고, 그 결과를 잘라내면 벡터 길이가 1보다 작아진다. 6.1.0 소스(`sentence_transformer/model.py`)의 `encode`를 읽으면 `truncate_dim` 처리가 945번째 줄 부근이고, `normalize_embeddings` 처리가 969번째 줄 부근이라 잘라낸 다음에야 정규화가 걸린다. `normalize_embeddings=True`를 같이 줘야 길이가 1로 돌아온다.
+sentence-transformers에서는 `truncate_dim`을 주면 된다. 그런데 이 모델의 `modules.json`은 Transformer, Pooling, Normalize 순서다. 정규화가 풀 차원에서 먼저 일어나고, 그 결과를 잘라내면 벡터 길이가 1보다 작아진다.
+
+6.1.0 소스(`sentence_transformer/model.py`)의 `encode`를 읽으면 `truncate_dim` 처리가 945번째 줄 부근이고, `normalize_embeddings` 처리가 969번째 줄 부근이라 잘라낸 다음에야 정규화가 걸린다. `normalize_embeddings=True`를 같이 줘야 길이가 1로 돌아온다.
 
 아래 그림에서 모듈 안의 Normalize가 자르기보다 앞에 있다는 점을 보면 된다. 자르기 뒤에 정규화를 한 번 더 거쳐야 길이가 1이 된다.
 
@@ -109,11 +113,19 @@ q = model.encode(["카프카 컨슈머 리밸런싱 중 중복 소비 막는 방
                  prompt_name="query", normalize_embeddings=True)
 ```
 
-코사인 유사도만 쓰는 저장소는 길이가 달라도 결과가 같아서 이걸 빼먹어도 티가 안 난다. 내적(inner product) 인덱스가 문제다. pgvector의 `<#>`나 Faiss `IndexFlatIP`는 길이가 그대로 점수에 반영된다. 길이가 제각각인 잘린 벡터끼리 내적을 내면 청크마다 점수의 기준선이 달라지고, 하이브리드 검색에서 BM25 점수와 합칠 때도 스케일이 어긋난다.
+코사인 유사도만 쓰는 저장소는 길이가 달라도 결과가 같아서 이걸 빼먹어도 티가 안 난다.
+
+문제는 내적(inner product) 인덱스다. pgvector의 `<#>`나 Faiss `IndexFlatIP`는 길이가 그대로 점수에 반영된다.
+
+길이가 제각각인 잘린 벡터끼리 내적을 내면 청크마다 점수의 기준선이 달라지고, 하이브리드 검색에서 BM25 점수와 합칠 때도 스케일이 어긋난다.
 
 ### vLLM에서는 차원 지정이 막혀 있을 수 있다
 
-vLLM의 `/v1/embeddings`는 `dimensions` 파라미터를 지원하지만, 문서에 따르면 Matryoshka를 지원하지 않는 모델에는 에러를 돌려준다(bge-m3에 지정하면 400 에러가 나는 예시가 문서에 있다). 판정 기준은 `config.json`의 `is_matryoshka` 또는 `matryoshka_dimensions` 키다(`vllm/config/model.py`의 `is_matryoshka` 프로퍼티). 위에서 받은 Qwen3-Embedding 세 모델의 `config.json`에는 둘 다 없다. 소스상으로는 `dimensions`를 쓰려면 아래처럼 override를 줘야 하는 걸로 읽히는데, 서버를 띄워서 확인하지는 못했다.
+vLLM의 `/v1/embeddings`는 `dimensions` 파라미터를 지원하지만, 문서에 따르면 Matryoshka를 지원하지 않는 모델에는 에러를 돌려준다. bge-m3에 지정하면 400 에러가 나는 예시가 문서에 있다.
+
+판정 기준은 `config.json`의 `is_matryoshka` 또는 `matryoshka_dimensions` 키다(`vllm/config/model.py`의 `is_matryoshka` 프로퍼티). 위에서 받은 Qwen3-Embedding 세 모델의 `config.json`에는 둘 다 없다.
+
+소스상으로는 `dimensions`를 쓰려면 아래처럼 override를 줘야 하는 걸로 읽히는데, 서버를 띄워서 확인하지는 못했다.
 
 ```bash
 vllm serve Qwen/Qwen3-Embedding-0.6B --runner pooling \
@@ -130,11 +142,15 @@ def shrink(vecs: np.ndarray, dim: int) -> np.ndarray:
     return v / np.linalg.norm(v, axis=1, keepdims=True)
 ```
 
-풀 차원 벡터를 오브젝트 스토리지에 따로 보관해 두면 나중에 차원을 바꿀 때 다시 임베딩하지 않아도 된다. 청크 1.6만 개 기준으로 8B 풀 차원 float32가 261MB라 보관 비용은 문제가 안 된다.
+풀 차원 벡터를 오브젝트 스토리지에 따로 보관해 두면 나중에 차원을 바꿀 때 다시 임베딩하지 않아도 된다.
+
+청크 1.6만 개 기준으로 8B 풀 차원 float32가 261MB라 보관 비용은 문제가 안 된다.
 
 ### 차원을 바꾸면 색인을 다시 만든다
 
-차원은 벡터 컬럼의 스키마다. pgvector `vector(1024)`를 `vector(256)`으로 바꾸려면 컬럼을 다시 만들어야 하고, Qdrant나 Milvus 컬렉션도 생성 시점에 차원이 고정된다. 쿼리와 문서는 같은 차원이어야 한다. 한쪽만 줄이면 보통 저장소가 차원 불일치 에러를 내지만, 문서 쪽과 쿼리 쪽 차원 설정이 따로 있으면 어긋날 여지가 생기므로 차원을 설정 한 곳에서만 읽게 만들어 둔다.
+차원은 벡터 컬럼의 스키마다. pgvector `vector(1024)`를 `vector(256)`으로 바꾸려면 컬럼을 다시 만들어야 하고, Qdrant나 Milvus 컬렉션도 생성 시점에 차원이 고정된다. 쿼리와 문서는 같은 차원이어야 한다.
+
+한쪽만 줄이면 보통 저장소가 차원 불일치 에러를 내지만, 문서 쪽과 쿼리 쪽 차원 설정이 따로 있으면 어긋날 여지가 생기므로 차원을 설정 한 곳에서만 읽게 만들어 둔다.
 
 256과 1024의 검색 품질 차이는 직접 재 보지 못했다. 재는 방법은 마지막 절에 있다.
 
@@ -149,7 +165,11 @@ def get_detailed_instruct(task_description: str, query: str) -> str:
 task = "Given a web search query, retrieve relevant passages that answer the query"
 ```
 
-`Query:` 뒤에 공백이 없다. sentence-transformers의 `config_sentence_transformers.json`에 들어 있는 `query` 프롬프트도 `"Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:"`로 같은 형태이고, `document` 프롬프트는 빈 문자열이다. 규칙은 이렇다.
+`Query:` 뒤에 공백이 없다.
+
+sentence-transformers의 `config_sentence_transformers.json`에 들어 있는 `query` 프롬프트도 `"Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:"`로 같은 형태이고, `document` 프롬프트는 빈 문자열이다.
+
+규칙은 이렇다.
 
 | 입력 | instruction | 이유 |
 |---|---|---|
@@ -178,7 +198,9 @@ instruction은 작업마다 바꿔도 되는데, 모델 카드는 다국어 상�
 
 instruction이 빠져도 에러가 나지 않는다. 벡터는 정상으로 나오고 유사도도 계산되고 결과도 돌아온다. 소스와 설정에서 빠지기 쉬운 자리를 찾아 보면 이렇다.
 
-**sentence-transformers의 `default_prompt_name`이 null이다.** 임베딩 모델의 `config_sentence_transformers.json`에서 `default_prompt_name`이 `null`이다. `model.encode(queries)`만 호출하면 프롬프트가 안 붙는다. 반드시 `prompt_name="query"`를 줘야 한다. 이 모델을 불러온 뒤 `model.prompts`로 `query`와 `document` 키가 있는지 먼저 출력해 보면 확인이 빠르다. 같은 구조인 Reranker 쪽은 `default_prompt_name`이 `"query"`로 설정돼 있어서 기본값이 반대다. 두 모델을 같은 습관으로 쓰다가 임베딩 쪽에서만 빠뜨리기 쉽다.
+**sentence-transformers의 `default_prompt_name`이 null이다.** 임베딩 모델의 `config_sentence_transformers.json`에서 `default_prompt_name`이 `null`이다. `model.encode(queries)`만 호출하면 프롬프트가 안 붙는다. 반드시 `prompt_name="query"`를 줘야 한다.
+
+이 모델을 불러온 뒤 `model.prompts`로 `query`와 `document` 키가 있는지 먼저 출력해 보면 확인이 빠르다. 같은 구조인 Reranker 쪽은 `default_prompt_name`이 `"query"`로 설정돼 있어서 기본값이 반대다. 두 모델을 같은 습관으로 쓰다가 임베딩 쪽에서만 빠뜨리기 쉽다.
 
 **OpenAI 호환 엔드포인트는 어느 쪽 입력인지 모른다.** vLLM `/v1/embeddings`나 TEI `/embed`는 문자열을 받아 벡터를 줄 뿐이다. 모델 카드의 TEI 예시도 instruction을 클라이언트가 문자열에 직접 붙여서 보낸다. 서버 쪽에서 붙여 주지 않으므로 질의 서비스 코드에서 붙여야 한다.
 
@@ -186,7 +208,13 @@ instruction이 빠져도 에러가 나지 않는다. 벡터는 정상으로 나�
 
 **쿼리 임베딩 캐시 키가 원문 쿼리다.** 같은 질문의 벡터를 캐시하는 서비스에서 instruction 문구를 바꿨는데 캐시가 남아 있으면, 옛 문구로 만든 벡터가 계속 쓰인다. 키에 instruction 문자열 해시를 넣는다.
 
-**EOS 토큰이 빠진다.** 이건 직접 확인한 것이다. Qwen3-Embedding 토크나이저로 `"안녕하세요 검색 테스트"`를 인코딩하면 마지막 토큰이 `<|endoftext|>`로 붙는다(9개 중 마지막). bge-m3는 앞에 `<s>`, 뒤에 `</s>`가 붙는다. 마지막 토큰 풀링은 이 `<|endoftext|>` 위치의 hidden state를 벡터로 쓰는 구조라서, 토큰화를 직접 하면서 `add_special_tokens=False`를 주면 EOS가 사라지고 마지막 본문 토큰의 hidden state가 벡터가 된다. 모델 카드의 transformers 예시처럼 `tokenizer(...)`를 기본값으로 호출하면 EOS가 붙는다. 길이 제한을 직접 맞추려고 토큰 리스트를 잘라 쓰는 코드를 짜다가 EOS까지 잘라 버리는 경우가 이 문제의 입구다. 이게 점수에 얼마나 영향을 주는지는 모델을 못 돌려서 모른다.
+**EOS 토큰이 빠진다.** 이건 직접 확인한 것이다. Qwen3-Embedding 토크나이저로 `"안녕하세요 검색 테스트"`를 인코딩하면 마지막 토큰이 `<|endoftext|>`로 붙는다(9개 중 마지막). bge-m3는 앞에 `<s>`, 뒤에 `</s>`가 붙는다.
+
+마지막 토큰 풀링은 이 `<|endoftext|>` 위치의 hidden state를 벡터로 쓰는 구조라서, 토큰화를 직접 하면서 `add_special_tokens=False`를 주면 EOS가 사라지고 마지막 본문 토큰의 hidden state가 벡터가 된다.
+
+모델 카드의 transformers 예시처럼 `tokenizer(...)`를 기본값으로 호출하면 EOS가 붙는다. 길이 제한을 직접 맞추려고 토큰 리스트를 잘라 쓰는 코드를 짜다가 EOS까지 잘라 버리는 경우가 이 문제의 입구다.
+
+이게 점수에 얼마나 영향을 주는지는 모델을 못 돌려서 모른다.
 
 ### 토큰 비용
 
@@ -215,7 +243,11 @@ Qwen 쪽이 토큰을 약 14.5% 더 쓴다. 같은 512토큰 상한이라도 Qwe
 
 ### 고정 글자 수 청킹은 문장 중간에서 끊긴다
 
-문서를 1,000자 단위로 자른 8,848개의 경계 중 8,194개(92.6%)는 직전 글자가 `.`, `다`, `요`, `함`, `!`, `?`, 줄바꿈 중 어느 것도 아니었다. 이 검사는 단순해서 문장 중간에서 우연히 `다`나 `요`로 끊긴 경우도 문장 끝으로 셌으니, 실제 문장 중간 절단은 이보다 많다. 한국어는 어미가 문장 끝과 연결 어미에 모두 쓰여서 글자만 보고 문장 경계를 판단하기 어렵다. 헤딩과 빈 줄 같은 구조 경계로 자르는 것이 안전하다.
+문서를 1,000자 단위로 자른 8,848개의 경계 중 8,194개(92.6%)는 직전 글자가 `.`, `다`, `요`, `함`, `!`, `?`, 줄바꿈 중 어느 것도 아니었다. 이 검사는 단순해서 문장 중간에서 우연히 `다`나 `요`로 끊긴 경우도 문장 끝으로 셌으니, 실제 문장 중간 절단은 이보다 많다.
+
+한국어는 어미가 문장 끝과 연결 어미에 모두 쓰여서 글자만 보고 문장 경계를 판단하기 어렵다.
+
+헤딩과 빈 줄 같은 구조 경계로 자르는 것이 안전하다.
 
 ### 헤딩 기준으로 자르면 길이가 어떻게 나오나
 
@@ -278,13 +310,21 @@ flowchart TD
     LAST --> DONE
 ```
 
-이 청커를 문서 1,274개에 돌렸을 때(제목 접두어 제외, 30토큰 미만 꼬리 청크는 버림) 청크 15,933개가 나왔고, 토큰 중앙값 328, 평균 316, p10 110, p90 491이었다. 상한 512를 넘는 청크가 11개 있었는데, 문단 하나가 512토큰을 넘는 경우(최대 4,660토큰)다. 문단 단위로만 자르니 이런 청크가 남는다. 이런 문단은 문장 단위로 한 번 더 자르는 분기가 필요하다. 실제로 인덱싱할 때는 최대 길이를 넘는 청크를 에러로 막아 두는 쪽이 낫다.
+이 청커를 문서 1,274개에 돌렸을 때(제목 접두어 제외, 30토큰 미만 꼬리 청크는 버림) 청크 15,933개가 나왔고, 토큰 중앙값 328, 평균 316, p10 110, p90 491이었다.
+
+상한 512를 넘는 청크가 11개 있었는데, 문단 하나가 512토큰을 넘는 경우(최대 4,660토큰)다. 문단 단위로만 자르니 이런 청크가 남는다.
+
+이런 문단은 문장 단위로 한 번 더 자르는 분기가 필요하다. 실제로 인덱싱할 때는 최대 길이를 넘는 청크를 에러로 막아 두는 쪽이 낫다.
 
 제목 접두어 `문서 제목 > 소절 제목`은 청크 앞에 평균 19.8토큰, 최대 46토큰이 붙는다. 소절 안에 "이 설정은 기본값이 아니다"처럼 대상이 생략된 문장이 많으면 제목 없이는 어느 기술 이야기인지 청크만 봐서는 알 수 없다. 접두어를 붙일지는 코퍼스에 따라 갈릴 텐데, 붙였을 때와 안 붙였을 때의 검색 결과는 비교해 보지 못했다.
 
 ### 임베딩에 넣은 텍스트와 리랭커·LLM에 보여 주는 텍스트
 
-임베딩할 때 붙인 제목 접두어까지 포함한 텍스트를 저장소에 같이 보관해서, 리랭커와 LLM에도 같은 문자열을 넘긴다. 임베딩은 접두어를 봤는데 리랭커는 접두어 없는 본문만 보면 두 단계가 서로 다른 텍스트를 평가하게 된다. 반대로 마크다운 표나 코드 블록을 임베딩 입력에서 빼면서 LLM에는 포함해서 보내면, 코드를 찾는 질문이 검색에서 놓친다. 이 문서의 측정은 코드와 표를 뺀 텍스트 기준이라, 코드 비중이 큰 문서에서는 실제 토큰 수가 훨씬 크다.
+임베딩할 때 붙인 제목 접두어까지 포함한 텍스트를 저장소에 같이 보관해서, 리랭커와 LLM에도 같은 문자열을 넘긴다. 임베딩은 접두어를 봤는데 리랭커는 접두어 없는 본문만 보면 두 단계가 서로 다른 텍스트를 평가하게 된다.
+
+반대로 마크다운 표나 코드 블록을 임베딩 입력에서 빼면서 LLM에는 포함해서 보내면, 코드를 찾는 질문이 검색에서 놓친다.
+
+이 문서의 측정은 코드와 표를 뺀 텍스트 기준이라, 코드 비중이 큰 문서에서는 실제 토큰 수가 훨씬 크다.
 
 ## 2단계 검색에 Reranker 넣기
 
@@ -319,7 +359,11 @@ sequenceDiagram
 
 ### 리랭커는 yes/no 로짓을 점수로 쓴다
 
-Qwen3-Reranker는 분류 헤드가 있는 모델이 아니라 생성 모델이다. 입력에 시스템 프롬프트를 붙여서 "Document가 Query와 Instruct의 요구에 맞는지 yes나 no로만 답하라"고 시키고, 마지막 위치에서 `yes`와 `no` 토큰의 로짓만 꺼내 log-softmax를 취한 뒤 `yes` 확률을 점수로 쓴다. 모델 카드의 transformers 예시가 그렇게 짜여 있다. 템플릿 길이를 세어 보면(Qwen3 토크나이저) 접두 39토큰, 접미 9토큰이고, 한국어 질문 하나와 instruction이 들어간 본문 틀이 46토큰이다. 청크를 빼고도 쌍마다 94토큰이 고정으로 들어간다. 이 토큰 수는 Embedding-0.6B의 토크나이저로 센 값이고(어휘 크기 151,669로 Reranker-0.6B와 같다), 이 토크나이저에서 `yes`는 토큰 id 9693, `no`는 2152다.
+Qwen3-Reranker는 분류 헤드가 있는 모델이 아니라 생성 모델이다. 입력에 시스템 프롬프트를 붙여서 "Document가 Query와 Instruct의 요구에 맞는지 yes나 no로만 답하라"고 시키고, 마지막 위치에서 `yes`와 `no` 토큰의 로짓만 꺼내 log-softmax를 취한 뒤 `yes` 확률을 점수로 쓴다. 모델 카드의 transformers 예시가 그렇게 짜여 있다.
+
+템플릿 길이를 세어 보면(Qwen3 토크나이저) 접두 39토큰, 접미 9토큰이고, 한국어 질문 하나와 instruction이 들어간 본문 틀이 46토큰이다. 청크를 빼고도 쌍마다 94토큰이 고정으로 들어간다.
+
+이 토큰 수는 Embedding-0.6B의 토크나이저로 센 값이고(어휘 크기 151,669로 Reranker-0.6B와 같다), 이 토크나이저에서 `yes`는 토큰 id 9693, `no`는 2152다.
 
 점수가 나오기까지의 경로는 다음과 같다. 어휘 전체 로짓 중 `yes`와 `no` 두 개만 꺼낸다는 점이 포인트이고, vLLM 절에서 시퀀스 분류 모델로 바꿔 올리는 이유도 여기서 나온다.
 
@@ -332,7 +376,9 @@ flowchart LR
     LS --> SC["yes 확률 = 점수"]
 ```
 
-비용을 어림해 보면, 후보 50개에 청크 평균 316토큰을 곱하고 쌍마다 94토큰을 더하면 질문 하나에 약 20,500토큰을 리랭커가 읽는다. instruction을 포함한 쿼리 임베딩 입력이 30토큰대인 것과 비교하면 수백 배다. 질의 지연의 대부분이 이 단계에서 나올 가능성이 높은데, 시간으로 잰 값은 아니다. 후보 수 k는 지연과 recall 사이의 손잡이다. 청크가 짧을수록 k를 늘리기 쉽다.
+비용을 어림해 보면, 후보 50개에 청크 평균 316토큰을 곱하고 쌍마다 94토큰을 더하면 질문 하나에 약 20,500토큰을 리랭커가 읽는다. instruction을 포함한 쿼리 임베딩 입력이 30토큰대인 것과 비교하면 수백 배다.
+
+질의 지연의 대부분이 이 단계에서 나올 가능성이 높은데, 시간으로 잰 값은 아니다. 후보 수 k는 지연과 recall 사이의 손잡이다. 청크가 짧을수록 k를 늘리기 쉽다.
 
 ### 점수 스케일이 구현마다 다르다
 
@@ -345,7 +391,9 @@ flowchart LR
 
 ### instruction은 리랭커에도 있다
 
-리랭커에도 instruction이 있다. sentence-transformers 설정의 기본 프롬프트가 `"Given a web search query, retrieve relevant passages that answer the query"`이고 `default_prompt_name`이 `"query"`다. 임베딩과 달리 문서 쪽 개념이 없고 쌍 전체에 하나가 들어간다. RAG에서 "정답이 있는 청크인가"를 판단시키고 싶으면 이 문구를 작업에 맞게 바꿀 수 있다.
+리랭커에도 instruction이 있다. sentence-transformers 설정의 기본 프롬프트가 `"Given a web search query, retrieve relevant passages that answer the query"`이고 `default_prompt_name`이 `"query"`다.
+
+임베딩과 달리 문서 쪽 개념이 없고 쌍 전체에 하나가 들어간다. RAG에서 "정답이 있는 청크인가"를 판단시키고 싶으면 이 문구를 작업에 맞게 바꿀 수 있다.
 
 ## 실행 코드
 
@@ -398,7 +446,9 @@ q_vec = torch.tensor([q_out[0].outputs.embedding])
 sim = (q_vec @ doc_vecs.T)[0]
 ```
 
-vLLM이 자동 변환할 때 문서 설명대로 마지막 토큰의 정규화된 hidden state를 쓰므로 정규화는 서버 쪽에서 된 상태다. 모델 카드가 같은 문장 쌍에 대해 sentence-transformers 결과와 vLLM 결과를 따로 적어 두었는데 `0.7646`과 `0.7620`으로 소수 셋째 자리부터 다르다. 같은 모델이어도 런타임이 바뀌면 점수가 조금 달라지니, 인덱싱은 한 런타임으로 하고 질의 때 다른 런타임을 쓰는 구성은 피하는 게 안전하다.
+vLLM이 자동 변환할 때 문서 설명대로 마지막 토큰의 정규화된 hidden state를 쓰므로 정규화는 서버 쪽에서 된 상태다. 모델 카드가 같은 문장 쌍의 sentence-transformers 결과와 vLLM 결과를 따로 적어 두었는데 `0.7646`과 `0.7620`으로 소수 셋째 자리부터 다르다.
+
+같은 모델이어도 런타임이 바뀌면 점수가 조금 달라지니, 인덱싱은 한 런타임으로 하고 질의 때 다른 런타임을 쓰는 구성은 피하는 게 안전하다.
 
 온라인 서빙은 OpenAI 호환 API를 쓴다.
 
@@ -415,7 +465,7 @@ r = c.embeddings.create(model="Qwen/Qwen3-Embedding-0.6B",
 
 ### vLLM 리랭커
 
-원본 `Qwen/Qwen3-Reranker`는 생성 모델이라 로짓을 읽으려면 어휘 전체(151,669개)에 대해 로짓을 계산해야 한다. vLLM 예제의 설명도 이 점을 비효율의 이유로 든다. 그래서 vLLM은 `yes`/`no` 두 토큰만 쓰는 시퀀스 분류 모델로 바꿔 올리는 override를 제공한다.
+원본 `Qwen/Qwen3-Reranker`는 생성 모델이라 로짓을 읽으려면 어휘 전체(151,669개)의 로짓을 계산해야 한다. vLLM 예제의 설명도 이 점을 비효율의 이유로 든다. 그래서 vLLM은 `yes`/`no` 두 토큰만 쓰는 시퀀스 분류 모델로 바꿔 올리는 override를 제공한다.
 
 ```bash
 vllm serve Qwen/Qwen3-Reranker-0.6B --runner pooling \
@@ -440,7 +490,11 @@ vllm serve Qwen/Qwen3-Reranker-0.6B --runner pooling \
 | 검색 방식 | dense | dense, sparse, multi-vector를 한 모델에서 |
 | 한국어 문서 토큰 수 | 1,052,543 (이 코퍼스) | 918,961 (이 코퍼스) |
 
-bge-m3의 장점은 쿼리 instruction이 없어서 위에서 다룬 실수 자리가 줄어든다는 것과, sparse 가중치와 ColBERT 벡터를 같이 낼 수 있어서 키워드 매칭을 별도 BM25 없이 하이브리드로 구성할 수 있다는 것이다. 모델 카드가 dense, sparse, multi-vector 세 가지를 한 모델이 지원한다고 적는다. 한국어 기술 문서처럼 `kafka.consumer.group.id` 같은 정확한 식별자를 찾는 질문이 많으면 이 쪽이 쓸모 있다. 다만 vLLM에서는 sparse와 ColBERT 출력에 별도 설정이 필요한 것으로 문서에 적혀 있다.
+bge-m3의 장점은 쿼리 instruction이 없어서 위에서 다룬 실수 자리가 줄어든다는 것과, sparse 가중치와 ColBERT 벡터를 같이 낼 수 있어서 키워드 매칭을 별도 BM25 없이 하이브리드로 구성할 수 있다는 것이다.
+
+모델 카드가 dense, sparse, multi-vector 세 가지를 한 모델이 지원한다고 적는다. 한국어 기술 문서처럼 `kafka.consumer.group.id` 같은 정확한 식별자를 찾는 질문이 많으면 이 쪽이 쓸모 있다.
+
+다만 vLLM에서는 sparse와 ColBERT 출력에 별도 설정이 필요한 것으로 문서에 적혀 있다.
 
 Qwen3-Embedding은 차원 축소와 instruction으로 작업별 조정을 할 수 있고 크기를 4B, 8B로 올릴 여지가 있다. 같은 계열의 리랭커가 붙는 것도 있다. 리랭커는 BGE 쪽에도 `bge-reranker-v2-m3`이 있어서, 임베딩은 bge-m3로 두고 리랭커만 바꿔 보는 조합도 가능하다.
 
