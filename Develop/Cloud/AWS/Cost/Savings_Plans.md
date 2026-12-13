@@ -1,12 +1,14 @@
 ---
 title: AWS Savings Plans
 tags: [aws, cloud]
-updated: 2026-10-15
+updated: 2026-12-13
 ---
 
 # AWS Savings Plans
 
-1년 또는 3년 동안 "시간당 $X를 쓰겠다"고 약정하고 On-Demand 대비 할인을 받는 요금제다. 공개된 최대 할인율은 EC2 Instance Savings Plans 72%, Compute Savings Plans 66%, SageMaker Savings Plans 64%다. Reserved Instances(RI)와 달리 인스턴스 수량이 아니라 금액을 약정하므로 인스턴스 유형을 바꿔도 약정이 따라온다.
+1년 또는 3년 동안 "시간당 $X를 쓰겠다"고 약정하고 On-Demand 대비 할인을 받는 요금제다. 공개된 최대 할인율은 EC2 Instance Savings Plans 72%, Compute Savings Plans 66%, SageMaker Savings Plans 64%다.
+
+Reserved Instances(RI)와 달리 인스턴스 수량이 아니라 금액을 약정하므로 인스턴스 유형을 바꿔도 약정이 따라온다.
 
 문서 대부분은 할인율 소개보다 "약정이 어떤 순서로 사용량에 붙고, 어디서 조용히 새는가"에 쓴다. 구매 버튼은 쉽게 눌리지만 잘못 산 약정은 1년 동안 매달 청구된다.
 
@@ -16,7 +18,11 @@ RI는 인스턴스 단위 예약이다. Standard RI는 패밀리·OS·테넌시�
 
 Savings Plans는 금액 단위다. 인스턴스 타입을 바꾸고 크기를 조정해도 약정 금액 안에서는 할인이 자동으로 붙는다. 인스턴스 유형을 자주 바꾸는 팀은 RI보다 Savings Plans 쪽이 관리가 단순하다.
 
-적용 서비스도 다르다. RI는 EC2, RDS, ElastiCache, OpenSearch, Redshift를 서비스별로 따로 예약한다. Compute Savings Plans 하나는 EC2, Fargate, Lambda를 한 번에 덮는다. 반대로 RDS나 ElastiCache처럼 Savings Plans 대상이 아닌 서비스는 여전히 RI를 써야 한다. "Savings Plans 하나로 전부 해결된다"고 보고 RI 만료를 방치하면 해당 서비스 비용이 On-Demand로 튄다.
+적용 서비스도 다르다. RI는 EC2, RDS, ElastiCache, OpenSearch, Redshift를 서비스별로 따로 예약한다.
+
+Compute Savings Plans 하나는 EC2, Fargate, Lambda를 한 번에 덮는다. 반대로 RDS나 ElastiCache처럼 Savings Plans 대상이 아닌 서비스는 여전히 RI를 써야 한다.
+
+"Savings Plans 하나로 전부 해결된다"고 보고 RI 만료를 방치하면 해당 서비스 비용이 On-Demand로 튄다.
 
 결제 옵션은 둘 다 All Upfront, Partial Upfront, No Upfront 중에서 고른다. 선납 비율이 높을수록 할인율이 올라간다.
 
@@ -36,7 +42,7 @@ Savings Plans는 금액 단위다. 인스턴스 타입을 바꾸고 크기를 �
 
 EC2, Fargate, Lambda 전부에 적용된다. 인스턴스 패밀리, 리전, OS, 테넌시를 고정하지 않는다. 할인율은 최대 66%로 세 종류 중 EC2 Instance SP보다 낮지만 제약이 가장 적다. 아키텍처를 자주 바꾸거나 멀티 리전으로 운영한다면 이쪽이다.
 
-서비스마다 할인율이 다르다는 점이 중요하다. 공개된 최대치 기준으로 EC2는 66%, Fargate는 52%, Lambda는 17% 수준이다. 이 차이가 다음 절의 "할인율 높은 사용량부터 약정을 소진한다"는 규칙과 맞물려 Lambda나 Fargate가 약정에서 밀리는 일이 생긴다.
+서비스마다 할인율이 다르다. 공개된 최대치 기준으로 EC2는 66%, Fargate는 52%, Lambda는 17% 수준이다. 이 차이가 다음 절의 "할인율 높은 사용량부터 약정을 소진한다"는 규칙과 맞물려 Lambda나 Fargate가 약정에서 밀리는 일이 생긴다.
 
 Fargate는 vCPU 시간과 메모리 GB-시간에 할인이 붙는다. Lambda는 실행 시간(GB-초) 과금에 붙고, 요청 수 과금(백만 건당 $0.20)은 대상이 아니다. 함수 비용이 실행 시간에서 나오는지 요청 수에서 나오는지 먼저 갈라 봐야 계산이 맞는다.
 
@@ -72,7 +78,7 @@ flowchart TD
 규칙은 세 가지로 정리된다.
 
 1. RI가 먼저 가져간다. RI로 덮이지 않은 사용량만 Savings Plans로 넘어온다.
-2. Savings Plans끼리는 할인율이 높은 사용량부터 약정을 배정한다. EC2 Instance SP는 자기 패밀리·리전 사용량에 대해 Compute SP보다 할인율이 높으므로 먼저 소진된다. 그래서 두 플랜을 동시에 가지고 있으면 EC2 Instance SP가 해당 패밀리를 먼저 가져가고, 남은 사용량과 다른 서비스 사용량이 Compute SP로 간다.
+2. Savings Plans끼리는 할인율이 높은 사용량부터 약정을 배정한다. EC2 Instance SP는 자기 패밀리·리전 사용량에서 Compute SP보다 할인율이 높으므로 먼저 소진된다. 그래서 두 플랜이 함께 있으면 EC2 Instance SP가 해당 패밀리를 먼저 가져가고, 남은 사용량과 다른 서비스 사용량이 Compute SP로 간다.
 3. Compute SP 안에서도 할인율이 높은 EC2 사용량이 먼저 약정을 가져간다. 약정이 빠듯하면 할인율이 낮은 Lambda 사용량이 맨 마지막까지 On-Demand로 남는다. Lambda를 약정으로 덮고 싶어서 Compute SP를 샀는데 EC2 사용량이 약정을 다 먹어서 Lambda 쪽 Coverage가 0에 가까운 경우가 있다.
 
 ### 남은 약정은 이월되지 않는다
@@ -81,7 +87,9 @@ flowchart TD
 
 예를 들어 시간당 $7을 약정했는데 새벽 3시의 사용량이 약정 환산 $5 어치뿐이면 $2는 그 시간에 소멸한다. 오후 2시에 사용량이 약정 환산 $9가 되어도 $7만 약정으로 처리되고 나머지 $2는 On-Demand다. 일별·월별 합계로 "평균 사용량이 약정보다 크니까 괜찮다"고 판단하면 틀린다. 월 평균이 약정을 넘어도 Utilization은 100%보다 한참 낮게 나올 수 있다.
 
-RI와 겹치는 경우도 같은 원리다. `m5.large` 10대를 RI로 잡아두고 Compute SP도 샀는데 실제로 `m5.large` 10대만 쓴다면 RI가 전부 가져가고 Compute SP 약정은 그 시간 내내 소멸한다. RI 만료 일정과 Savings Plans 구매 일정을 맞추거나, 새 워크로드에는 Savings Plans만 쓰고 기존 RI는 만료까지 그대로 두는 식으로 분리해야 한다.
+RI와 겹치는 경우도 같은 원리다. `m5.large` 10대를 RI로 잡아두고 Compute SP도 샀는데 실제로 `m5.large` 10대만 쓴다면 RI가 전부 가져가고 Compute SP 약정은 그 시간 내내 소멸한다.
+
+RI 만료 일정과 Savings Plans 구매 일정을 맞추거나, 새 워크로드에는 Savings Plans만 쓰고 기존 RI는 만료까지 그대로 두는 식으로 분리해야 한다.
 
 ## 약정이 붙지 않는 사용량
 
@@ -102,7 +110,9 @@ aws savingsplans describe-savings-plans-offering-rates \
   --service-codes AmazonEC2
 ```
 
-BYOL은 대부분 Dedicated Host 위에서 돌린다. Dedicated Host는 Savings Plans 대상이 아니고 호스트 단위 예약(Dedicated Host Reservation)으로 처리한다. Dedicated Instance(테넌시가 dedicated인 일반 인스턴스)는 대상이다. 라이선스 때문에 Dedicated Host를 쓰는 환경이라면 Cost Explorer의 Savings Plans 추천 금액에 그 비용이 들어 있는지 확인한다.
+BYOL은 대부분 Dedicated Host 위에서 돌린다. Dedicated Host는 Savings Plans 대상이 아니고 호스트 단위 예약(Dedicated Host Reservation)으로 처리한다. Dedicated Instance(테넌시가 dedicated인 일반 인스턴스)는 대상이다.
+
+라이선스 때문에 Dedicated Host를 쓰는 환경이라면 Cost Explorer의 Savings Plans 추천 금액에 그 비용이 들어 있는지 확인한다.
 
 ## 약정 금액 계산
 
@@ -114,7 +124,7 @@ BYOL은 대부분 Dedicated Host 위에서 돌린다. Dedicated Host는 Savings 
 
 할인율은 30%(실제 요율은 인스턴스와 옵션마다 다르다)로 가정하고, 평일 22일은 낮 16시간에 On-Demand 환산 $12/hr, 밤 8시간에 $6/hr를 쓴다. 평일 하루는 192 + 48 = $240이다. 주말 8일은 종일 $6/hr로 하루 $144다. 월 총 On-Demand 환산 사용량은 22 × 240 + 8 × 144 = $6,432다.
 
-"최근 3개월 중 가장 낮은 날이 $240이니 시간당 $10, 그중 70%인 $7을 약정한다"고 하면 일별 합계로 판단한 것이다. 실제로는 이렇게 된다.
+"최근 3개월 중 가장 낮은 날이 $240이니 시간당 $10, 그중 70%인 $7을 약정한다"고 하면 일별 합계로 판단한 셈이다. 실제로는 이렇게 된다.
 
 | 구분 | 평일 하루 | 주말 하루 |
 |---|---|---|
@@ -151,7 +161,11 @@ xychart-beta
 
 순절감은 약정 $4.2에서 정점을 찍고 이후 내려간다. 4.2는 "가장 낮은 시간의 사용량 $6 × (1 - 0.3)"이다. 시간별 최저선과 일치하는 지점이다. 약정을 올릴수록 Coverage는 올라가지만 순절감은 줄고, $10에서는 Coverage 100%인데 On-Demand보다 비싸다. Coverage만 보고 약정을 늘리면 안 되는 이유다.
 
-한계 약정 1달러가 이득인지 따지는 기준도 여기서 나온다. 할인율이 d일 때 약정을 $1 늘리면 그 시간에 사용량이 있으면 $1/(1-d)만큼의 On-Demand 비용을 대체하고, 사용량이 없으면 $1이 소멸한다. 그 $1이 실제로 쓰이는 시간의 비율을 p라고 하면 손익분기는 p = 1 - d다. 할인율 30%면 늘린 약정이 전체 시간의 70% 이상에서 쓰여야 이득이다. 이게 Utilization 하한선의 근거이고, 사용량 곡선의 하위 30% 백분위 위쪽에 약정을 걸지 말라는 말과 같다.
+한계 약정 1달러가 이득인지 따지는 기준도 여기서 나온다. 할인율이 d일 때 약정을 $1 늘리면 그 시간에 사용량이 있으면 $1/(1-d)만큼의 On-Demand 비용을 대체하고, 사용량이 없으면 $1이 소멸한다.
+
+그 $1이 실제로 쓰이는 시간의 비율을 p라고 하면 손익분기는 p = 1 - d다. 할인율 30%면 늘린 약정이 전체 시간의 70% 이상에서 쓰여야 이득이다.
+
+이게 Utilization 하한선의 근거이고, 사용량 곡선의 하위 30% 백분위 위쪽에 약정을 걸지 말라는 말과 같다.
 
 ### 월 단위 Effective Savings Rate
 
@@ -163,11 +177,19 @@ ESR = (On-Demand 환산 총 사용량 - 실제 청구액) / On-Demand 환산 총
 실제 청구액 = 약정 청구액(약정 × 시간 수) + 약정이 덮지 못한 On-Demand 청구액
 ```
 
-위 예제에서 $7 약정은 (6,432 - 5,744) / 6,432 = 10.7%다. 약정 청구액 $5,040에 덮이지 못한 On-Demand $704를 더한 값이 $5,744다. 할인율 30%짜리 상품으로 10.7%를 받은 셈이다. 매월 이 숫자를 기록하고 구매 시점의 기대치와 비교하면 약정이 사용량과 어긋나는 시점이 보인다. Cost Explorer에서 AmortizedCost를 쓰는 이유는 선납분을 기간에 걸쳐 나눠서 보기 위해서다.
+위 예제에서 $7 약정은 (6,432 - 5,744) / 6,432 = 10.7%다. 약정 청구액 $5,040에 덮이지 못한 On-Demand $704를 더한 값이 $5,744다.
+
+할인율 30%짜리 상품으로 10.7%를 받은 셈이다. 매월 이 숫자를 기록하고 구매 시점의 기대치와 비교하면 약정이 사용량과 어긋나는 시점이 보인다.
+
+Cost Explorer에서 AmortizedCost를 쓰는 이유는 선납분을 기간에 걸쳐 나눠서 보기 위해서다.
 
 ### 단계별 절차
 
-최근 3개월의 On-Demand 사용량을 시간 단위로 본다. Cost Explorer의 시간 단위 조회는 별도로 켜야 하고 보존 기간이 짧아서, 일별 데이터만 있으면 CUR과 Athena로 시간별 분포를 구한다. 기저는 시간별 사용량의 하위 백분위(10~30% 부근)로 잡고, 일별 최저 합계는 쓰지 않는다. 그 기저에 (1 - 할인율)을 곱하면 약정 후보가 나온다. 처음에는 후보의 70~80%로 시작하고 Utilization을 보면서 올린다.
+최근 3개월의 On-Demand 사용량을 시간 단위로 본다. Cost Explorer의 시간 단위 조회는 별도로 켜야 하고 보존 기간이 짧아서, 일별 데이터만 있으면 CUR과 Athena로 시간별 분포를 구한다.
+
+기저는 시간별 사용량의 하위 백분위(10~30% 부근)로 잡고, 일별 최저 합계는 쓰지 않는다. 그 기저에 (1 - 할인율)을 곱하면 약정 후보가 나온다.
+
+처음에는 후보의 70~80%로 시작하고 Utilization을 보면서 올린다.
 
 ```bash
 # 최근 30일 On-Demand 일별 비용 조회
@@ -311,7 +333,13 @@ resource "terraform_data" "compute_sp" {
 }
 ```
 
-이 방식에는 두 가지 한계가 있다. 첫째, `terraform destroy`는 약정을 해지하지 못한다. 리소스는 state에서 사라져도 AWS의 플랜은 그대로 청구된다. 둘째, `triggers_replace` 값이 바뀌면 리소스가 재생성되면서 구매 명령이 한 번 더 실행된다. 금액이나 offering ID를 고치려다 약정이 두 개가 되는 사고가 이 경로로 나올 수 있다. `client-token`을 그대로 두면 같은 요청의 재시도는 막아 주지만, 값을 바꾼 재실행까지 막아 준다고 기대하면 안 된다. 구매를 코드로 두더라도 `plan` 출력을 사람이 확인하고 `apply`는 수동으로 실행하게 하고, CI에서 자동 실행되지 않게 막아야 한다. 이 예제는 내 환경에 Terraform과 AWS 자격증명이 없어 실행해서 확인하지 못했다.
+이 방식에는 두 가지 한계가 있다. 첫째, `terraform destroy`는 약정을 해지하지 못한다.
+
+리소스는 state에서 사라져도 AWS의 플랜은 그대로 청구된다. 둘째, `triggers_replace` 값이 바뀌면 리소스가 재생성되면서 구매 명령이 한 번 더 실행된다.
+
+금액이나 offering ID를 고치려다 약정이 두 개가 되는 사고가 이 경로로 나올 수 있다. `client-token`을 그대로 두면 같은 요청의 재시도는 막아 주지만, 값을 바꾼 재실행까지 막아 준다고 기대하면 안 된다.
+
+구매를 코드로 두더라도 `plan` 출력을 사람이 확인하고 `apply`는 수동으로 실행하게 하고, CI에서 자동 실행되지 않게 막아야 한다. 이 예제는 내 환경에 Terraform과 AWS 자격증명이 없어 실행해서 확인하지 못했다.
 
 ## 반품과 취소
 
@@ -358,7 +386,9 @@ aws ce get-savings-plans-coverage \
 
 **일별 합계로 기저를 잡은 경우.** 앞 절의 예제가 이 경우다. 일별 합계는 같아도 시간별 분포가 다르면 소멸하는 약정이 달라진다. 야간 배치가 없는 서비스나 주말 트래픽이 급감하는 서비스에서 특히 크다.
 
-**EC2 Instance SP와 Compute SP를 겹쳐 산 경우.** 패밀리가 겹치면 EC2 Instance SP가 먼저 적용되고 남은 사용량에 Compute SP가 붙는다. 의도한 조합이 아니라면 Compute SP 약정이 시간 단위로 소멸한다. 패밀리가 확정된 대형 상시 워크로드는 EC2 Instance SP로, 나머지 변동 사용량에만 Compute SP를 소량 잡는 구성이 현실적이다.
+**EC2 Instance SP와 Compute SP를 겹쳐 산 경우.** 패밀리가 겹치면 EC2 Instance SP가 먼저 적용되고 남은 사용량에 Compute SP가 붙는다. 의도한 조합이 아니라면 Compute SP 약정이 시간 단위로 소멸한다.
+
+패밀리가 확정된 대형 상시 워크로드는 EC2 Instance SP로, 나머지 변동 사용량에만 Compute SP를 소량 잡는 구성이 현실적이다.
 
 **Fargate나 Lambda 사용량이 EC2 Instance SP에 포함된다고 본 경우.** EC2 Instance SP는 Fargate와 Lambda에 붙지 않는다. Fargate가 있으면 Compute SP를 써야 한다.
 
@@ -483,4 +513,8 @@ No Upfront는 매달 나눠 청구되어 현금 흐름 부담이 적지만 All U
 | Utilization | 산 약정 중 쓰인 비율 | 약정이 놀고 있다. 이미 낸 돈이 소멸하는 중 | 90% 아래로 내려가면 약정이 과하다는 신호 |
 | Coverage | 대상 사용량 중 약정이 덮은 비율 | 약정이 부족하다. 새 약정 검토 대상 | 높아도 문제가 아니고 낮으면 추가 구매 여지 |
 
-"Coverage가 90%를 넘으면 약정이 과하다"는 판단은 틀렸다. Coverage는 높아도 Utilization이 100%이면 손해가 없다. 과도한 약정의 증거는 Utilization 하락이다. 위 계산표에서 Coverage 97%인 $8 약정은 Utilization이 75.7%라서 문제였고, Coverage 67%인 $4.2 약정은 Utilization 100%라서 가장 많이 절감했다. Coverage는 "더 살 여지가 있는가"를 보는 지표이지 "너무 샀는가"를 판단하는 지표가 아니다.
+"Coverage가 90%를 넘으면 약정이 과하다"는 판단은 틀렸다. Coverage는 높아도 Utilization이 100%이면 손해가 없다.
+
+과도한 약정의 증거는 Utilization 하락이다. 위 계산표에서 Coverage 97%인 $8 약정은 Utilization이 75.7%라서 문제였고, Coverage 67%인 $4.2 약정은 Utilization 100%라서 가장 많이 절감했다.
+
+Coverage는 "더 살 여지가 있는가"를 보는 지표이지 "너무 샀는가"를 판단하는 지표가 아니다.
