@@ -1,7 +1,7 @@
 ---
 title: ECS Networking Modes — awsvpc / bridge / host / none 모드 상세
 tags: [aws, network, cloud]
-updated: 2026-10-27
+updated: 2026-12-13
 ---
 
 # ECS Networking Modes
@@ -18,6 +18,8 @@ ECS에서 네트워크 모드를 고른다는 건 단순히 "컨테이너가 어
 - `none` — 외부 네트워크 없음. 네트워크가 필요 없는 배치 작업용.
 
 ENI 개수 제한과 Task 밀도 계산은 [ECS ENI 제한과 Task 한계](ECS_ENI_제한과_Task_한계.md) 문서에서 다뤘고, 여기서는 모드별 동작 원리와 실무에서 부딪히는 포트 매핑, 서비스 디스커버리, VPC Endpoint 구성에 집중한다.
+
+아래 도식은 Task Definition의 `networkMode` 값에 따라 네트워크 구성, 보안 그룹 적용 범위, ALB 타깃 타입이 어떻게 갈리는지 보여준다.
 
 ```mermaid
 flowchart LR
@@ -70,7 +72,9 @@ instance 타입은 EC2 인스턴스의 프라이머리 ENI로 트래픽을 보�
 
 ### 서브넷 IP 고갈 문제
 
-awsvpc는 Task마다 IP를 하나씩 쓴다. `/24` 서브넷이 약 250개 IP인데, 배포 중에는 구버전 + 신버전 Task가 동시에 떠서 평소보다 2배의 IP를 쓴다. `minimumHealthyPercent=100, maximumPercent=200`으로 배포하면 순간적으로 Task 수가 두 배가 되는데, 여기에 EC2 인스턴스 자체 IP와 다른 리소스(RDS, ElastiCache, NAT 등)까지 합치면 생각보다 금방 바닥난다.
+awsvpc는 Task마다 IP를 하나씩 쓴다. `/24` 서브넷이 약 250개 IP인데, 배포 중에는 구버전 + 신버전 Task가 동시에 떠서 평소보다 2배의 IP를 쓴다.
+
+`minimumHealthyPercent=100, maximumPercent=200`으로 배포하면 순간적으로 Task 수가 두 배가 된다. 여기에 EC2 인스턴스 자체 IP와 다른 리소스(RDS, ElastiCache, NAT 등)까지 합치면 생각보다 금방 바닥난다.
 
 IP 고갈이 나면 Task가 `PENDING` 상태에서 안 넘어가고, `RESOURCE:ENI` 에러가 CloudTrail에 찍힌다. 처음부터 `/22`(약 1,000개 IP) 이상으로 서브넷을 잡거나, awsvpc용 서브넷을 따로 분리해서 구성하는 게 안전하다.
 
@@ -278,7 +282,7 @@ build();paint(false);stop();
 
 ### Docker bridge 네트워크
 
-bridge 모드는 Docker의 기본 네트워크 드라이버를 쓴다. 컨테이너는 `docker0` 브리지 인터페이스를 통해 외부와 통신하고, 호스트의 ENI는 모든 컨테이너가 공유한다. 컨테이너의 포트를 외부로 노출하려면 `hostPort`를 지정해서 포트 매핑을 해야 한다.
+bridge 모드는 Docker의 기본 네트워크 드라이버를 쓴다. 컨테이너는 `docker0` 브리지 인터페이스로 외부와 통신하고, 호스트의 ENI는 모든 컨테이너가 공유한다. 컨테이너의 포트를 외부로 노출하려면 `hostPort`를 지정해서 포트 매핑을 해야 한다.
 
 ### 정적 포트 매핑의 한계
 
@@ -319,6 +323,8 @@ Task Definition에 `hostPort: 8080`을 하드코딩하면, 같은 포트를 쓰�
 ```
 
 이때 ALB Target Group은 `instance` 타입으로 설정한다. ECS Service가 Task를 띄울 때 `{인스턴스ID, 동적할당포트}` 쌍을 Target Group에 register 하고, 죽을 때 deregister 한다.
+
+아래 도식은 동적 포트가 할당되어 Target Group에 등록되고, ALB가 그 포트로 요청을 넘기는 순서를 보여준다.
 
 ```mermaid
 sequenceDiagram
@@ -376,7 +382,7 @@ host 모드는 컨테이너가 호스트 네트워크에 직접 노출된다. �
 
 쓰는 경우는 한정적이다. 순수 연산만 하는 배치 작업, S3나 EFS만 건드리는 데이터 처리 Job 정도. 실무에서는 거의 볼 일이 없지만, 보안 격리가 극단적으로 필요한 워크로드에서는 고려할 만하다.
 
-주의할 점은 `none` 모드라도 **IAM Task Role은 동작한다**. Task Role은 메타데이터 엔드포인트를 통해 credentials를 받는데, 이 엔드포인트는 로컬 링크다. 다만 실제로 S3 같은 API를 호출하려면 VPC Endpoint가 EC2 호스트에 연결되어 있어야 하고, 이건 Task가 아니라 호스트 ENI가 담당한다.
+주의할 점은 `none` 모드라도 **IAM Task Role은 동작한다**. Task Role은 메타데이터 엔드포인트에서 credentials를 받는데, 이 엔드포인트는 로컬 링크다. 다만 실제로 S3 같은 API를 호출하려면 VPC Endpoint가 EC2 호스트에 연결되어 있어야 하고, 이건 Task가 아니라 호스트 ENI가 담당한다.
 
 ## Service Connect와 Cloud Map 서비스 디스커버리
 
@@ -412,6 +418,8 @@ awsvpc 모드에서만 깔끔하게 동작한다. bridge 모드는 호스트 IP�
 ### Service Connect
 
 2022년에 나온 신형 방식이다. Cloud Map을 내부적으로 사용하지만, Task 사이드카로 **Envoy proxy**가 자동으로 주입되어 L7 로드밸런싱, 재시도, 타임아웃, 메트릭을 처리한다.
+
+아래 도식에서 Task A의 앱은 같은 Task의 Envoy에만 요청을 보내고, Envoy끼리 Task 사이 통신과 CloudWatch 메트릭 전송을 맡는다.
 
 ```mermaid
 graph LR
@@ -752,6 +760,8 @@ S3는 Gateway Endpoint고 나머지는 Interface Endpoint다. Interface Endpoint
 - **DNS 설정**: Interface Endpoint의 Private DNS를 활성화해야 SDK가 퍼블릭 URL을 알아서 프라이빗 IP로 풀어준다. 안 켜면 여전히 NAT으로 나간다.
 - **S3 Gateway Endpoint 라우팅**: 프라이빗 서브넷의 라우팅 테이블에 Endpoint를 추가해야 한다. 추가 안 하면 S3 트래픽이 그대로 NAT으로 간다.
 - **ECS Fargate PV 1.4.0 이상 필수**: 이전 버전은 일부 Endpoint를 인식 못 해서 NAT을 탄다. 플랫폼 버전을 `LATEST`로 두는 것보다 `1.4.0` 명시가 안전하다.
+
+아래 도식은 프라이빗 서브넷의 Task가 ECR·로그·S3 트래픽은 VPC Endpoint로 보내고, 외부 인터넷 트래픽만 NAT Gateway로 보내는 경로를 보여준다.
 
 ```mermaid
 flowchart LR
