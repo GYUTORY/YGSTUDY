@@ -1,7 +1,7 @@
 ---
 title: Spring AOP & 트랜잭션 심화
 tags: [java, spring, rdbms, backend]
-updated: 2026-11-01
+updated: 2026-12-14
 ---
 
 # Spring AOP & 트랜잭션 심화
@@ -18,7 +18,11 @@ updated: 2026-11-01
 
 Spring AOP는 컴파일 시점에 코드를 바꾸지 않는다. 런타임에 대상 빈을 감싼 프록시 객체를 만들어서 컨테이너에 등록한다. `@Autowired`나 `@RequiredArgsConstructor`로 주입받는 빈은 원본이 아니라 프록시다. 이 사실 하나만 정확히 이해해도 트랜잭션 트러블슈팅의 80%는 해결된다.
 
-프록시는 두 가지 방식으로 만들어진다. 인터페이스가 있으면 JDK Dynamic Proxy를, 없으면 CGLIB로 클래스를 상속해서 만든다. Spring Boot 2.x부터는 기본값이 CGLIB로 바뀌었고, `spring.aop.proxy-target-class=false`로 명시하지 않는 한 항상 CGLIB가 동작한다. CGLIB는 클래스를 상속하기 때문에 `final` 클래스나 `final` 메서드를 프록시할 수 없다. 이게 뒤에서 다룰 함정 중 하나다.
+프록시는 두 가지 방식으로 만들어진다. 인터페이스가 있으면 JDK Dynamic Proxy를, 없으면 CGLIB로 클래스를 상속해서 만든다.
+
+Spring Boot 2.x부터는 기본값이 CGLIB로 바뀌었고, `spring.aop.proxy-target-class=false`로 명시하지 않는 한 항상 CGLIB가 동작한다.
+
+CGLIB는 클래스를 상속하기 때문에 `final` 클래스나 `final` 메서드를 프록시할 수 없다. 이게 뒤에서 다룰 함정 중 하나다.
 
 ```
 호출 흐름:
@@ -85,9 +89,17 @@ svc.inner() -> inner tx=true
 
 `@Transactional`이 동작하는 구조를 한 번 끝까지 따라가 두면 이후에 나오는 문제들이 전부 같은 뿌리에서 나온다는 걸 알게 된다. 구성 요소는 다섯 개고, 시점이 둘로 나뉜다.
 
-기동 시점에는 `AnnotationAwareAspectJAutoProxyCreator`가 일한다. 이름은 길지만 `BeanPostProcessor`다. Boot가 `internalAutoProxyCreator`라는 이름으로 등록하고, 컨테이너가 빈을 하나 초기화할 때마다 `postProcessAfterInitialization`에서 그 빈에 적용할 Advisor를 찾는다. 트랜잭션 쪽 Advisor는 `BeanFactoryTransactionAttributeSourceAdvisor` 하나이고, 이 Advisor의 포인트컷이 클래스나 메서드에 `@Transactional`이 있는지 물어본다. 하나라도 매칭되면 그 빈은 프록시로 바뀌어 같은 이름으로 컨테이너에 남는다. 원본은 프록시 안쪽에 숨고, 다른 빈이 주입받는 건 프록시다.
+기동 시점에는 `AnnotationAwareAspectJAutoProxyCreator`가 일한다. 이름은 길지만 `BeanPostProcessor`다.
 
-호출 시점에는 Advisor의 어드바이스인 `TransactionInterceptor`가 `PlatformTransactionManager`에게 트랜잭션을 요청한다. JPA를 쓰면 `JpaTransactionManager`, JDBC만 쓰면 `DataSourceTransactionManager`다. 트랜잭션 매니저는 커넥션을 얻고, 그 커넥션을 `TransactionSynchronizationManager`의 ThreadLocal에 묶는다.
+Boot가 `internalAutoProxyCreator`라는 이름으로 등록하고, 컨테이너가 빈을 하나 초기화할 때마다 `postProcessAfterInitialization`에서 그 빈에 적용할 Advisor를 찾는다.
+
+트랜잭션 쪽 Advisor는 `BeanFactoryTransactionAttributeSourceAdvisor` 하나이고, 이 Advisor의 포인트컷이 클래스나 메서드에 `@Transactional`이 있는지 물어본다.
+
+하나라도 매칭되면 그 빈은 프록시로 바뀌어 같은 이름으로 컨테이너에 남는다. 원본은 프록시 안쪽에 숨고, 다른 빈이 주입받는 건 프록시다.
+
+호출 시점에는 Advisor의 어드바이스인 `TransactionInterceptor`가 `PlatformTransactionManager`에게 트랜잭션을 요청한다. JPA를 쓰면 `JpaTransactionManager`, JDBC만 쓰면 `DataSourceTransactionManager`다.
+
+트랜잭션 매니저는 커넥션을 얻고, 그 커넥션을 `TransactionSynchronizationManager`의 ThreadLocal에 묶는다.
 
 ```mermaid
 flowchart LR
@@ -123,9 +135,17 @@ HikariDataSource -> ConnectionHolder
 synchronization=true txName=lab.ProxySvc.inner
 ```
 
-키가 두 개다. `EntityManagerFactory`(프록시) 키에는 `EntityManagerHolder`가, `DataSource` 키에는 `ConnectionHolder`가 묶여 있다. `JdbcTemplate`이 `DataSourceUtils.getConnection(dataSource)`를 호출하면 이 맵에서 `DataSource` 키로 `ConnectionHolder`를 찾아 같은 커넥션을 쓴다. JPA와 `JdbcTemplate`이 한 트랜잭션에 묶이는 이유가 이것이다. `@Transactional`이 없는 곳에서는 맵이 비어 있어서 `JdbcTemplate`이 호출마다 새 커넥션을 빌리고 auto-commit으로 SQL을 한 건씩 커밋한다.
+키가 두 개다. `EntityManagerFactory`(프록시) 키에는 `EntityManagerHolder`가, `DataSource` 키에는 `ConnectionHolder`가 묶여 있다.
 
-`TransactionSynchronizationManager`의 저장소는 전부 `ThreadLocal`이다. 리소스 맵, 등록된 동기화 콜백, 현재 트랜잭션 이름, read-only 여부, 격리 수준이 각각 따로 스레드에 붙는다. 이 구조에서 나오는 결론은 하나다. 트랜잭션은 시작한 스레드의 것이고, 다른 스레드는 그 존재를 모른다. 스레드를 넘기는 코드를 쓸 때 어떤 일이 벌어지는지는 뒤쪽의 별도 절에서 다룬다.
+`JdbcTemplate`이 `DataSourceUtils.getConnection(dataSource)`를 호출하면 이 맵에서 `DataSource` 키로 `ConnectionHolder`를 찾아 같은 커넥션을 쓴다. JPA와 `JdbcTemplate`이 한 트랜잭션에 묶이는 이유가 이것이다.
+
+`@Transactional`이 없는 곳에서는 맵이 비어 있어서 `JdbcTemplate`이 호출마다 새 커넥션을 빌리고 auto-commit으로 SQL을 한 건씩 커밋한다.
+
+`TransactionSynchronizationManager`의 저장소는 전부 `ThreadLocal`이다. 리소스 맵, 등록된 동기화 콜백, 현재 트랜잭션 이름, read-only 여부, 격리 수준이 각각 따로 스레드에 붙는다.
+
+이 구조에서 나오는 결론은 하나다. 트랜잭션은 시작한 스레드의 것이고, 다른 스레드는 그 존재를 모른다.
+
+스레드를 넘기는 코드를 쓸 때 어떤 일이 벌어지는지는 뒤쪽의 별도 절에서 다룬다.
 
 ---
 
@@ -171,7 +191,11 @@ public class ExecutionTimeAspect {
 }
 ```
 
-여러 Aspect가 같은 메서드에 걸리면 `@Order` 값으로 순서를 제어한다. 값이 작을수록 바깥쪽 프록시가 된다. 트랜잭션 Aspect는 기본 `Order.LOWEST_PRECEDENCE - 100`으로 등록되는데, 커스텀 Aspect가 트랜잭션 안쪽에서 동작해야 한다면 더 큰 값을 줘야 한다. 거꾸로 트랜잭션 시작 전에 동작해야 할 검증 Aspect라면 더 작은 값을 줘야 한다. 이 순서를 잘못 잡으면 `@Around`에서 던진 예외가 트랜잭션 롤백에 영향을 못 주는 상황이 생긴다.
+여러 Aspect가 같은 메서드에 걸리면 `@Order` 값으로 순서를 제어한다. 값이 작을수록 바깥쪽 프록시가 된다.
+
+트랜잭션 Aspect는 기본 `Order.LOWEST_PRECEDENCE - 100`으로 등록되는데, 커스텀 Aspect가 트랜잭션 안쪽에서 동작해야 한다면 더 큰 값을 줘야 한다. 거꾸로 트랜잭션 시작 전에 동작해야 할 검증 Aspect라면 더 작은 값을 줘야 한다.
+
+이 순서를 잘못 잡으면 `@Around`에서 던진 예외가 트랜잭션 롤백에 영향을 못 주는 상황이 생긴다.
 
 호출은 `@Order` 값이 작은 쪽부터 안으로 들어가고, 반환과 예외는 같은 경로를 거꾸로 올라온다. 트랜잭션 인터셉터보다 바깥에 있는 Aspect는 트랜잭션이 끝난 뒤의 결과를 보고, 안쪽에 있는 Aspect는 트랜잭션이 열린 상태에서 동작한다.
 
@@ -213,7 +237,9 @@ public class OrderService {
 }
 ```
 
-진단 방법은 의외로 간단하다. `TransactionSynchronizationManager.isActualTransactionActive()`를 메서드 진입 시점에서 찍어보면 된다. `false`가 나오면 트랜잭션이 시작되지 않은 것이다. 또는 Hibernate 로그 레벨을 `org.hibernate.engine.transaction=DEBUG`로 올려서 트랜잭션 begin 로그가 찍히는지 확인한다.
+진단 방법은 의외로 간단하다. `TransactionSynchronizationManager.isActualTransactionActive()`를 메서드 진입 시점에서 찍어보면 된다.
+
+`false`가 나오면 트랜잭션이 시작되지 않은 것이다. 또는 Hibernate 로그 레벨을 `org.hibernate.engine.transaction=DEBUG`로 올려서 트랜잭션 begin 로그가 찍히는지 확인한다.
 
 아래 시퀀스에서 `createOrder`가 `save`를 부르는 화살표가 프록시를 거치지 않고 target 안에서 닫히는 점을 보면 된다.
 
@@ -234,7 +260,9 @@ sequenceDiagram
 
 ### 2. private/protected 메서드
 
-CGLIB 프록시는 클래스를 상속해서 메서드를 오버라이드하는 방식이라 `private` 메서드는 오버라이드할 수 없다. `protected`나 package-private은 오버라이드가 가능하다. Spring 5.x까지는 트랜잭션 어드바이저가 `public` 메서드만 대상으로 삼았지만, 6.0부터 클래스 기반(CGLIB) 프록시에서는 `protected`와 package-private에도 적용된다. 결과적으로 `private` 메서드에 `@Transactional`을 붙이면 IDE도 경고를 안 띄우는데 동작은 안 한다.
+CGLIB 프록시는 클래스를 상속해서 메서드를 오버라이드하는 방식이라 `private` 메서드는 오버라이드할 수 없다. `protected`나 package-private은 오버라이드가 가능하다.
+
+Spring 5.x까지는 트랜잭션 어드바이저가 `public` 메서드만 대상으로 삼았지만, 6.0부터 클래스 기반(CGLIB) 프록시에서는 `protected`와 package-private에도 적용된다. 결과적으로 `private` 메서드에 `@Transactional`을 붙이면 IDE도 경고를 안 띄우는데 동작은 안 한다.
 
 ```java
 @Service
@@ -261,7 +289,11 @@ private          tx=false   (public 메서드가 내부에서 호출)
 final            tx=false   field=null
 ```
 
-옛 문서나 블로그에 "public만 된다"고 적힌 건 5.x까지의 동작이다. 인터페이스 기반 JDK 프록시를 쓰는 빈은 여전히 인터페이스에 선언된 `public` 메서드만 가로챈다. `final` 메서드는 예외도 없이 그냥 건너뛴다. 위 출력의 마지막 줄이 더 문제다. 프록시 인스턴스는 생성자를 거치지 않고 만들어지기 때문에 `final` 메서드를 프록시에서 직접 실행하면 `"initialized"`로 초기화한 필드가 `null`로 나온다. 트랜잭션이 빠지는 것에 그치지 않고 NPE까지 따라온다.
+옛 문서나 블로그에 "public만 된다"고 적힌 건 5.x까지의 동작이다. 인터페이스 기반 JDK 프록시를 쓰는 빈은 여전히 인터페이스에 선언된 `public` 메서드만 가로챈다.
+
+`final` 메서드는 예외도 없이 그냥 건너뛴다. 위 출력의 마지막 줄이 더 문제다.
+
+프록시 인스턴스는 생성자를 거치지 않고 만들어지기 때문에 `final` 메서드를 프록시에서 직접 실행하면 `"initialized"`로 초기화한 필드가 `null`로 나온다. 트랜잭션이 빠지는 것에 그치지 않고 NPE까지 따라온다.
 
 ### 3. Checked Exception은 기본적으로 롤백 안 됨
 
@@ -275,7 +307,7 @@ public void importFile(Path path) throws IOException {
 }
 ```
 
-진단은 어렵다. 예외가 던져졌으니 호출자는 실패했다고 생각하는데 DB에는 데이터가 남는다. 데이터 정합성 사고가 며칠 뒤에 발견되는 경우가 많다. 모든 예외에 대해 롤백하려면 `rollbackFor = Exception.class`를 명시적으로 붙이거나, 사내 Custom Exception 정책으로 RuntimeException 상속을 강제하는 방식을 쓴다.
+진단은 어렵다. 예외가 던져졌으니 호출자는 실패했다고 생각하는데 DB에는 데이터가 남는다. 데이터 정합성 사고가 며칠 뒤에 발견되는 경우가 많다. 모든 예외를 롤백하려면 `rollbackFor = Exception.class`를 명시적으로 붙이거나, 사내 Custom Exception 정책으로 RuntimeException 상속을 강제하는 방식을 쓴다.
 
 같은 메서드에서 예외 종류만 바꿔서 로그 테이블 행 수를 확인해 봤다.
 
@@ -308,7 +340,9 @@ public class RetryAspect {
 }
 ```
 
-`@Order(0)`이면 RetryAspect가 바깥쪽이라 트랜잭션이 매번 새로 시작되지만, 위 코드처럼 잘못 이해하고 트랜잭션 안에서 retry를 돌리면 한 번 롤백된 트랜잭션 위에서 재시도하게 되어 의미가 없어진다. 진단은 `@Order` 값을 명시하고 디버거로 어드바이저 체인을 확인한다. `org.springframework.aop.framework.JdkDynamicAopProxy` 또는 `CglibAopProxy`에 브레이크포인트를 걸면 어떤 순서로 인터셉터가 호출되는지 보인다.
+`@Order(0)`이면 RetryAspect가 바깥쪽이라 트랜잭션이 매번 새로 시작되지만, 위 코드처럼 잘못 이해하고 트랜잭션 안에서 retry를 돌리면 한 번 롤백된 트랜잭션 위에서 재시도하게 되어 의미가 없어진다.
+
+진단은 `@Order` 값을 명시하고 디버거로 어드바이저 체인을 확인한다. `org.springframework.aop.framework.JdkDynamicAopProxy` 또는 `CglibAopProxy`에 브레이크포인트를 걸면 어떤 순서로 인터셉터가 호출되는지 보인다.
 
 두 배치의 차이는 트랜잭션이 retry 루프 안에 있느냐 밖에 있느냐다. 왼쪽은 시도마다 트랜잭션이 새로 열리고, 오른쪽은 첫 시도의 롤백 결과를 그대로 끌고 간다.
 
@@ -332,7 +366,9 @@ flowchart LR
 
 ### 5. 프록시 우회 호출 (직접 new 또는 ApplicationContext 우회)
 
-빈을 직접 `new`로 생성해서 사용하면 당연히 프록시가 아니라 원본 객체이므로 어떤 AOP도 동작하지 않는다. 더 미묘한 케이스는 `ApplicationContextAware`로 컨텍스트에서 빈을 꺼낼 때 타입을 인터페이스가 아닌 구현체로 지정한 경우인데, 일반적으로는 같은 프록시 객체가 반환되므로 큰 문제는 없다. 정작 문제가 되는 건 컴포넌트 스캔 범위 밖에서 빈이 생성되는 경우다. 테스트 코드에서 수동으로 객체를 만들어서 검증하면 트랜잭션이 안 걸린다.
+빈을 직접 `new`로 생성해서 사용하면 당연히 프록시가 아니라 원본 객체이므로 어떤 AOP도 동작하지 않는다. 더 미묘한 케이스는 `ApplicationContextAware`로 컨텍스트에서 빈을 꺼낼 때 타입을 인터페이스가 아닌 구현체로 지정한 경우인데, 일반적으로는 같은 프록시 객체가 반환되므로 큰 문제는 없다.
+
+정작 문제가 되는 건 컴포넌트 스캔 범위 밖에서 빈이 생성되는 경우다. 테스트 코드에서 수동으로 객체를 만들어서 검증하면 트랜잭션이 안 걸린다.
 
 ```java
 // 테스트 코드 — 트랜잭션 동작 안 함
@@ -415,7 +451,11 @@ catch 블록 안에서 `TransactionAspectSupport.currentTransactionStatus().isRo
 
 기존 트랜잭션을 일시 정지(suspend)하고 항상 새 트랜잭션을 시작한다. 새 트랜잭션은 별도의 DB 커넥션을 잡는다. 외부와 완전히 독립적이라 외부 롤백에 영향받지 않는다. 알림 발송, 감사 로그, 이벤트 기록처럼 본 트랜잭션과 무관하게 무조건 남겨야 하는 작업에 쓴다.
 
-주의할 점은 커넥션을 추가로 사용한다는 점이다. 외부 트랜잭션이 커넥션 1개, 내부가 1개를 잡으니 동시에 2개를 점유한다. 커넥션 풀 크기가 작은 환경에서 `REQUIRES_NEW`를 남발하면 데드락이나 풀 고갈로 이어진다. HikariCP 기본값이 10인데, 10개의 외부 트랜잭션이 모두 `REQUIRES_NEW` 내부 호출에 들어가면 그 자리에서 멈춘다. 재현 코드와 풀 크기 계산식은 뒤쪽의 풀 고갈 절에 따로 정리했다.
+주의할 점은 커넥션을 추가로 사용한다는 점이다. 외부 트랜잭션이 커넥션 1개, 내부가 1개를 잡으니 동시에 2개를 점유한다.
+
+커넥션 풀 크기가 작은 환경에서 `REQUIRES_NEW`를 남발하면 데드락이나 풀 고갈로 이어진다. HikariCP 기본값이 10인데, 10개의 외부 트랜잭션이 모두 `REQUIRES_NEW` 내부 호출에 들어가면 그 자리에서 멈춘다.
+
+재현 코드와 풀 크기 계산식은 뒤쪽의 풀 고갈 절에 따로 정리했다.
 
 ### NESTED
 
@@ -513,7 +553,13 @@ REQUIRES_NEW는 커넥션 식별자가 다르고 풀의 active가 2로 올라간
 | REPEATABLE_READ | 방지 | 방지 | 발생(표준) / 방지(MySQL InnoDB) |
 | SERIALIZABLE | 방지 | 방지 | 방지 |
 
-여기서 주의할 점이 두 가지다. 첫째, MySQL InnoDB 의 `REPEATABLE_READ` 는 표준보다 Phantom Read 에 강하다. 일반 SELECT 는 트랜잭션 첫 읽기에서 잡은 스냅샷을 계속 보고, 잠금 읽기(`FOR UPDATE`/`FOR SHARE`)와 UPDATE·DELETE 는 갭 락과 넥스트 키 락으로 범위 자체를 잠근다. 다만 완전히 막히는 건 아니다. 스냅샷은 SELECT 에만 적용되고 DML 에는 적용되지 않아서, 다른 트랜잭션이 커밋한 행을 SELECT 로는 못 보는데 같은 조건의 UPDATE 는 그걸 건드리는 상황이 나온다. 매뉴얼도 한 트랜잭션 안에서 잠금문과 비잠금 SELECT 를 섞지 말라고, 그럴 거면 `SERIALIZABLE` 을 쓰라고 적어 뒀다. 둘째, PostgreSQL의 `READ_UNCOMMITTED`는 사실상 `READ_COMMITTED`로 동작한다. PostgreSQL은 MVCC 기반이라 dirty read 자체가 불가능하다.
+여기서 주의할 점이 두 가지다. 첫째, MySQL InnoDB 의 `REPEATABLE_READ` 는 표준보다 Phantom Read 에 강하다.
+
+일반 SELECT 는 트랜잭션 첫 읽기에서 잡은 스냅샷을 계속 보고, 잠금 읽기(`FOR UPDATE`/`FOR SHARE`)와 UPDATE·DELETE 는 갭 락과 넥스트 키 락으로 범위 자체를 잠근다. 다만 완전히 막히는 건 아니다.
+
+스냅샷은 SELECT 에만 적용되고 DML 에는 적용되지 않아서, 다른 트랜잭션이 커밋한 행을 SELECT 로는 못 보는데 같은 조건의 UPDATE 는 그걸 건드리는 상황이 나온다. 매뉴얼도 한 트랜잭션 안에서 잠금문과 비잠금 SELECT 를 섞지 말라고, 그럴 거면 `SERIALIZABLE` 을 쓰라고 적어 뒀다.
+
+둘째, PostgreSQL의 `READ_UNCOMMITTED`는 사실상 `READ_COMMITTED`로 동작한다. PostgreSQL은 MVCC 기반이라 dirty read 자체가 불가능하다.
 
 ```java
 @Transactional(isolation = Isolation.REPEATABLE_READ)
@@ -556,7 +602,11 @@ flowchart TD
     J --> U["UnexpectedRollbackException 발생"]
 ```
 
-왼쪽 위의 규칙 매칭이 첫 번째 단계고, 오른쪽 아래의 `rollback-only 마킹`부터가 두 번째 단계다. 안쪽 메서드가 롤백을 결정해도 물리 트랜잭션을 시작한 쪽이 아니면 직접 롤백하지 못하고 표식만 남긴다. 바깥이 그 표식을 모르고 커밋하려다 걸리는 게 `UnexpectedRollbackException`이다. 서비스 클래스 하나 안에서 이 예외를 처음 만나면 원인을 찾기 어렵다. 예외가 터진 곳은 바깥 메서드의 마지막 줄인데 원인은 안쪽 메서드 어딘가에 있기 때문이다.
+왼쪽 위의 규칙 매칭이 첫 번째 단계고, 오른쪽 아래의 `rollback-only 마킹`부터가 두 번째 단계다. 안쪽 메서드가 롤백을 결정해도 물리 트랜잭션을 시작한 쪽이 아니면 직접 롤백하지 못하고 표식만 남긴다.
+
+바깥이 그 표식을 모르고 커밋하려다 걸리는 게 `UnexpectedRollbackException`이다. 서비스 클래스 하나 안에서 이 예외를 처음 만나면 원인을 찾기 어렵다.
+
+예외가 터진 곳은 바깥 메서드의 마지막 줄인데 원인은 안쪽 메서드 어딘가에 있기 때문이다.
 
 규칙이 여러 개 걸릴 때는 예외 클래스 계층에서 더 가까운 규칙이 이긴다. `rollbackFor = Exception.class`와 `noRollbackFor = IllegalStateException.class`를 같이 붙이고 두 종류를 던져 보면 이렇게 나온다.
 
@@ -603,7 +653,11 @@ public Page<Order> search(SearchCondition cond, Pageable pageable) {
 }
 ```
 
-함정도 있다. `readOnly = true` 안에서 실수로 엔티티 필드를 수정해도 dirty checking이 안 일어나서 INSERT/UPDATE가 안 나간다. "코드는 잘 돌아가는데 DB에 반영이 안 돼요"라는 질문의 원인 중 하나다. `readOnly = true`는 DB 쪽에 강제력을 갖지 않는다. 마음만 먹으면 INSERT를 할 수 있고, 실제로 INSERT가 발생할 수 있는 메서드(`save()` 호출 등)에서 readOnly를 켜놓으면 예측이 어려워진다.
+함정도 있다. `readOnly = true` 안에서 실수로 엔티티 필드를 수정해도 dirty checking이 안 일어나서 INSERT/UPDATE가 안 나간다.
+
+"코드는 잘 돌아가는데 DB에 반영이 안 돼요"라는 질문의 원인 중 하나다. `readOnly = true`는 DB 쪽에 강제력을 갖지 않는다.
+
+마음만 먹으면 INSERT를 할 수 있고, 실제로 INSERT가 발생할 수 있는 메서드(`save()` 호출 등)에서 readOnly를 켜놓으면 예측이 어려워진다.
 
 ---
 
@@ -706,7 +760,9 @@ log.info("tx active: {}, name: {}, readOnly: {}",
     TransactionSynchronizationManager.isCurrentTransactionReadOnly());
 ```
 
-**Hibernate SQL 로그**: `org.hibernate.SQL=DEBUG`로 쿼리 발생을 확인하고, `org.hibernate.engine.transaction=DEBUG`로 트랜잭션 begin/commit 시점을 본다. `org.springframework.transaction.interceptor=TRACE`까지 켜면 어떤 메서드가 어떤 옵션으로 트랜잭션을 시작하는지 모두 보인다.
+**Hibernate SQL 로그**: `org.hibernate.SQL=DEBUG`로 쿼리 발생을 확인하고, `org.hibernate.engine.transaction=DEBUG`로 트랜잭션 begin/commit 시점을 본다.
+
+`org.springframework.transaction.interceptor=TRACE`까지 켜면 어떤 메서드가 어떤 옵션으로 트랜잭션을 시작하는지 모두 보인다.
 
 **P6Spy 또는 datasource-proxy**: 실제 DB로 나가는 SQL과 커밋/롤백 시점을 로깅한다. JPA 캐시 때문에 코드 흐름과 실제 DB 호출 시점이 다른 경우가 많은데, 이런 도구로 보면 명확해진다.
 
@@ -771,7 +827,9 @@ afterCompletion(0):     txActive=true  pool.active=1
 프록시에서 반환된 뒤:       txActive=false pool.active=0
 ```
 
-`afterCommit`과 `afterCompletion`이 돌 때도 트랜잭션 활성 플래그는 `true`이고 풀의 active 수는 1이다. DB에는 이미 COMMIT이 나갔는데 스레드에 바인딩된 리소스는 그대로 살아 있다. 이 상태가 뒤에서 다룰 `afterCommit` 함정의 원인이다. 커밋 후 콜백에서 외부 API를 호출하거나 파일을 쓰면 그 시간만큼 커넥션을 더 붙들게 된다는 뜻이기도 하다.
+`afterCommit`과 `afterCompletion`이 돌 때도 트랜잭션 활성 플래그는 `true`이고 풀의 active 수는 1이다. DB에는 이미 COMMIT이 나갔는데 스레드에 바인딩된 리소스는 그대로 살아 있다.
+
+이 상태가 뒤에서 다룰 `afterCommit` 함정의 원인이다. 커밋 후 콜백에서 외부 API를 호출하거나 파일을 쓰면 그 시간만큼 커넥션을 더 붙들게 된다는 뜻이기도 하다.
 
 JPA를 쓰면 하나가 더 있다. 엔티티를 수정하고 콜백을 찍어 보면 UPDATE는 `beforeCompletion` 뒤, `afterCommit` 앞에서 나간다.
 
@@ -828,17 +886,27 @@ parallelStream: ForkJoinPool.commonPool-worker-1 active=false
 parallelStream: main active=true
 ```
 
-`@Async` 메서드에 `@Transactional`을 붙이면 task 스레드에서 자기 트랜잭션을 따로 연다. 호출한 메서드가 롤백돼도 `async` 행은 남는다. `supplyAsync`는 트랜잭션이 없다. 가장 조심할 건 `parallelStream`이다. 호출한 스레드(`main`)가 작업 일부를 같이 처리하기 때문에 같은 스트림 안에서 어떤 원소는 트랜잭션 안에서, 어떤 원소는 밖에서 실행된다. 결과가 실행마다 달라지고, 테스트에서는 재현이 안 되다가 운영에서 터진다.
+`@Async` 메서드에 `@Transactional`을 붙이면 task 스레드에서 자기 트랜잭션을 따로 연다. 호출한 메서드가 롤백돼도 `async` 행은 남는다.
+
+`supplyAsync`는 트랜잭션이 없다. 가장 조심할 건 `parallelStream`이다.
+
+호출한 스레드(`main`)가 작업 일부를 같이 처리하기 때문에 같은 스트림 안에서 어떤 원소는 트랜잭션 안에서, 어떤 원소는 밖에서 실행된다. 결과가 실행마다 달라지고, 테스트에서는 재현이 안 되다가 운영에서 터진다.
 
 비동기 쪽에서 방금 저장한 데이터를 읽는 코드도 같은 이유로 막힌다. 호출한 트랜잭션이 아직 커밋 전이라면 다른 커넥션에서는 그 행이 보이지 않는다. 호출 직후 비동기 작업이 ID로 조회했더니 없더라는 문의가 이 원인인 경우가 많다.
 
-해결은 두 방향이다. 비동기 작업을 커밋 이후에 시작하거나, 비동기 쪽이 자기 트랜잭션을 갖는 걸 전제로 설계한다. 전자는 바로 아래에서 다루는 `AFTER_COMMIT` 리스너에 `@Async`를 붙이는 방식이 일반적이다. 후자는 데이터 자체를 인자로 넘기지 않고 ID만 넘겨서 task 스레드가 자기 트랜잭션에서 다시 읽게 한다. `parallelStream` 안에서 DB를 건드리는 코드는 쓰지 않는 게 낫다.
+해결은 두 방향이다. 비동기 작업을 커밋 이후에 시작하거나, 비동기 쪽이 자기 트랜잭션을 갖는 걸 전제로 설계한다.
+
+전자는 바로 아래에서 다루는 `AFTER_COMMIT` 리스너에 `@Async`를 붙이는 방식이 일반적이다. 후자는 데이터 자체를 인자로 넘기지 않고 ID만 넘겨서 task 스레드가 자기 트랜잭션에서 다시 읽게 한다.
+
+`parallelStream` 안에서 DB를 건드리는 코드는 쓰지 않는 게 낫다.
 
 ---
 
 ## 커밋 후 처리: afterCommit과 @TransactionalEventListener
 
-주문이 커밋된 뒤에 알림을 보내거나 캐시를 갱신하는 코드를 쓸 때 선택지가 둘이다. `TransactionSynchronizationManager.registerSynchronization()`으로 `afterCommit()`을 직접 등록하거나, 이벤트를 발행하고 `@TransactionalEventListener`로 받는다. 후자는 내부적으로 전자 위에 얹혀 있다. 이벤트를 발행하는 시점에 동기화 콜백을 하나 등록해 두고, 그 콜백이 해당 페이즈에 리스너를 호출한다.
+주문이 커밋된 뒤에 알림을 보내거나 캐시를 갱신하는 코드를 쓸 때 선택지가 둘이다. `TransactionSynchronizationManager.registerSynchronization()`으로 `afterCommit()`을 직접 등록하거나, 이벤트를 발행하고 `@TransactionalEventListener`로 받는다.
+
+후자는 내부적으로 전자 위에 얹혀 있다. 이벤트를 발행하는 시점에 동기화 콜백을 하나 등록해 두고, 그 콜백이 해당 페이즈에 리스너를 호출한다.
 
 | 구분 | `afterCommit()` 직접 등록 | `@TransactionalEventListener` |
 |---|---|---|
@@ -895,7 +963,9 @@ HikariCP auto-commit 기본값(true)  -> rows=[main, in-afterCommit]   남음
 HikariCP auto-commit=false         -> rows=[main]                    사라짐
 ```
 
-auto-commit이 `true`인 풀에서는 Spring이 트랜잭션을 정리하며 `setAutoCommit(true)`로 되돌릴 때 JDBC 스펙에 따라 진행 중이던 작업이 커밋된다. 의도한 동작이 아니라 부수 효과로 남는 것이다. `auto-commit=false`로 운영하는 팀이 풀 설정만 바꿨는데 알림 이력 INSERT가 사라지는 경우가 이래서 생긴다. 커밋 후 DB 쓰기가 필요하면 REQUIRES_NEW를 명시하는 수밖에 없다.
+auto-commit이 `true`인 풀에서는 Spring이 트랜잭션을 정리하며 `setAutoCommit(true)`로 되돌릴 때 JDBC 스펙에 따라 진행 중이던 작업이 커밋된다. 의도한 동작이 아니라 부수 효과다.
+
+`auto-commit=false`로 운영하는 팀이 풀 설정만 바꿨는데 알림 이력 INSERT가 사라지는 경우가 이래서 생긴다. 커밋 후 DB 쓰기가 필요하면 REQUIRES_NEW를 명시하는 수밖에 없다.
 
 ```java
 @Component
@@ -993,7 +1063,11 @@ open-in-view=false
 /inservice/1 -> items=2     (서비스 트랜잭션 안에서 size() 호출)
 ```
 
-대응 방법은 연관 데이터를 트랜잭션 안에서 끝내는 것이다. fetch join이나 `@EntityGraph`로 필요한 연관 엔티티를 한 번에 가져오거나, 서비스 안에서 DTO로 변환해서 반환한다. 엔티티를 컨트롤러까지 들고 올라오지 않으면 문제 자체가 사라진다. 이미 운영 중인 프로젝트라면 끄기 전에 `LazyInitializationException`이 날 곳을 테스트로 먼저 찾아야 한다. 한 번에 다 못 끄겠으면 OSIV를 켠 채로 풀 크기와 컨트롤러의 외부 호출 시간을 먼저 모니터링하는 것이 순서다.
+대응 방법은 연관 데이터를 트랜잭션 안에서 끝내는 것이다. fetch join이나 `@EntityGraph`로 필요한 연관 엔티티를 한 번에 가져오거나, 서비스 안에서 DTO로 변환해서 반환한다.
+
+엔티티를 컨트롤러까지 들고 올라오지 않으면 문제 자체가 사라진다. 이미 운영 중인 프로젝트라면 끄기 전에 `LazyInitializationException`이 날 곳을 테스트로 먼저 찾아야 한다.
+
+한 번에 다 못 끄겠으면 OSIV를 켠 채로 풀 크기와 컨트롤러의 외부 호출 시간을 먼저 모니터링하는 것이 순서다.
 
 ---
 
@@ -1048,7 +1122,11 @@ class Nest {
 | 10 | 10 | 2 | 11 | 10개 전부 실패 |
 | 11 | 10 | 2 | 11 | 10개 전부 성공 |
 
-필요한 풀 크기 열은 `T × (C - 1) + 1`이다. 모든 스레드가 안쪽 단계 바로 앞에서 멈춘 최악의 순간에도 마지막 한 스레드는 안쪽 커넥션을 얻어 끝낼 수 있어야 하기 때문이다. 표의 일곱 줄이 모두 이 식과 맞았다. 풀 크기 10에 동시 요청 10건이 `REQUIRES_NEW` 한 단계를 거치면 11이 필요하니 10으로는 모자란다. 앞에서 말한 "기본값 10이면 10개 요청에서 멈춘다"의 근거가 이 표다.
+필요한 풀 크기 열은 `T × (C - 1) + 1`이다. 모든 스레드가 안쪽 단계 바로 앞에서 멈춘 최악의 순간에도 마지막 한 스레드는 안쪽 커넥션을 얻어 끝낼 수 있어야 하기 때문이다.
+
+표의 일곱 줄이 모두 이 식과 맞았다. 풀 크기 10에 동시 요청 10건이 `REQUIRES_NEW` 한 단계를 거치면 11이 필요하니 10으로는 모자란다.
+
+앞에서 말한 "기본값 10이면 10개 요청에서 멈춘다"의 근거가 이 표다.
 
 풀을 11로 늘리는 건 임시방편이다. 동시 요청이 늘면 같은 일이 다시 벌어진다. 근본 해결은 바깥 트랜잭션이 커넥션을 쥔 채 `REQUIRES_NEW`를 부르지 않도록 구조를 바꾸는 것이다.
 
@@ -1140,7 +1218,11 @@ jdbc-update-no-flush : 커밋 후 name=changed   JDBC가 쓴 by-jdbc를 flush가
 
 ## timeout은 SQL 실행 단위로만 동작한다
 
-`@Transactional(timeout = 1)`을 보고 1초가 지나면 트랜잭션이 끊긴다고 기대하는 경우가 있다. 실제 동작은 다르다. 스레드를 인터럽트하거나 커넥션을 닫는 코드는 어디에도 없다. 트랜잭션 시작 시점부터 남은 시간을 계산해 두고, SQL을 실행하는 순간에 그 남은 시간을 검사한다. `JdbcTemplate`은 남은 초를 `Statement.setQueryTimeout`에 넣고, 이미 넘겼다면 `TransactionTimedOutException`을 던진다.
+`@Transactional(timeout = 1)`을 보고 1초가 지나면 트랜잭션이 끊긴다고 기대하는 경우가 있다. 실제 동작은 다르다.
+
+스레드를 인터럽트하거나 커넥션을 닫는 코드는 어디에도 없다. 트랜잭션 시작 시점부터 남은 시간을 계산해 두고, SQL을 실행하는 순간에 그 남은 시간을 검사한다.
+
+`JdbcTemplate`은 남은 초를 `Statement.setQueryTimeout`에 넣고, 이미 넘겼다면 `TransactionTimedOutException`을 던진다.
 
 그래서 SQL이 안 나가는 동안은 아무 일도 일어나지 않는다. `timeout = 1`로 걸어 두고 일곱 가지 메서드를 실행한 결과다.
 
@@ -1158,9 +1240,15 @@ jdbc-update-no-flush : 커밋 후 name=changed   JDBC가 쓴 by-jdbc를 flush가
 
 다섯 번째 줄은 JPA 쪽 동작이다. 쿼리를 직접 실행하지 않아도 커밋 시점의 flush가 UPDATE를 보내면서 검사에 걸렸다. 이때는 롤백되고 수정 내용도 DB에 반영되지 않았다(커밋 후 `name=orig`). 엔티티를 수정하지 않았다면 같은 코드가 첫 줄처럼 그냥 통과한다.
 
-마지막 두 줄은 DB 쪽 동작이다. 오래 걸리는 쿼리는 1초 부근에서 취소됐다. 이 케이스에서는 롤백 단계에서도 예외가 나서 원래의 `QueryTimeoutException`이 `Application exception overridden by rollback exception` 로그와 함께 `JpaSystemException`에 가려지는 현상이 보였다. DB가 중간에 끊을 수 없는 작업(H2의 Java 함수 안 sleep)은 타임아웃을 무시하고 끝까지 갔다. 이 두 줄은 H2 구현에 따른 결과라서 MySQL이나 PostgreSQL에서 같은 숫자가 나온다고 일반화할 수는 없다.
+마지막 두 줄은 DB 쪽 동작이다. 오래 걸리는 쿼리는 1초 부근에서 취소됐다.
 
-`timeout`은 쿼리가 오래 걸려서 트랜잭션이 길어지는 것을 막는 장치이고, 트랜잭션 안의 비DB 작업을 막지는 못한다. 외부 호출은 트랜잭션 밖으로 빼고, 호출 자체에는 HTTP 클라이언트 타임아웃을 건다. 락 대기는 `@Transactional(timeout)`이 아니라 DB의 `innodb_lock_wait_timeout`(MySQL)이나 `lock_timeout`, `statement_timeout`(PostgreSQL) 같은 서버 설정이 담당한다.
+이 케이스에서는 롤백 단계에서도 예외가 나서 원래의 `QueryTimeoutException`이 `Application exception overridden by rollback exception` 로그와 함께 `JpaSystemException`에 가려지는 현상이 보였다. DB가 중간에 끊을 수 없는 작업(H2의 Java 함수 안 sleep)은 타임아웃을 무시하고 끝까지 갔다.
+
+이 두 줄은 H2 구현에 따른 결과라서 MySQL이나 PostgreSQL에서 같은 숫자가 나온다고 일반화할 수는 없다.
+
+`timeout`은 쿼리가 오래 걸려서 트랜잭션이 길어지는 것을 막는 장치이고, 트랜잭션 안의 비DB 작업을 막지는 못한다.
+
+외부 호출은 트랜잭션 밖으로 빼고, 호출 자체에는 HTTP 클라이언트 타임아웃을 건다. 락 대기는 `@Transactional(timeout)`이 아니라 DB의 `innodb_lock_wait_timeout`(MySQL)이나 `lock_timeout`, `statement_timeout`(PostgreSQL) 같은 서버 설정이 담당한다.
 
 ---
 
