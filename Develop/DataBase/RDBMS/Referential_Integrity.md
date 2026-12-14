@@ -1,12 +1,12 @@
 ---
 title: 참조 무결성
 tags: [database, rdbms, mysql, postgresql, microservices]
-updated: 2026-10-15
+updated: 2026-12-14
 ---
 
 # 참조 무결성
 
-참조 무결성(Referential Integrity)은 FK 컬럼에 존재하지 않는 PK 값이 들어오지 못하도록 막는 제약이다. "orders.user_id에 users 테이블에 없는 값이 절대 들어가지 않는다"를 DB가 보장하는 것이다.
+참조 무결성(Referential Integrity)은 FK 컬럼에 존재하지 않는 PK 값이 들어오지 못하도록 막는 제약이다. "orders.user_id에 users 테이블에 없는 값이 절대 들어가지 않는다"를 DB가 보장한다.
 
 개념 자체는 단순하지만, ON DELETE/ON UPDATE 옵션 선택을 잘못하면 예상치 못한 시점에 데이터가 지워지거나, 대규모 CASCADE가 연쇄적으로 터지거나, MSA 환경에서 DB FK 없이 운영하다가 고아 데이터가 쌓이는 문제로 이어진다.
 
@@ -33,7 +33,11 @@ DELETE FROM users WHERE id = 1;
 
 ### NO ACTION
 
-RESTRICT와 혼동하는 경우가 많다. 둘의 차이는 검사를 뒤로 미룰 수 있느냐다. NO ACTION은 `DEFERRABLE`을 붙이면 COMMIT 시점까지 검사를 미룰 수 있고, RESTRICT는 `DEFERRABLE INITIALLY DEFERRED`를 붙여도 DELETE 문장에서 바로 실패한다. 둘 다 기본값(`NOT DEFERRABLE`)이면 검사는 문장이 끝날 때 일어난다. NO ACTION이라고 COMMIT까지 기다려 주는 것이 아니다. PostgreSQL 16에서 세 경우를 모두 돌려 확인했다.
+RESTRICT와 혼동하는 경우가 많다. 둘의 차이는 검사를 뒤로 미룰 수 있느냐다.
+
+NO ACTION은 `DEFERRABLE`을 붙이면 COMMIT 시점까지 검사를 미룰 수 있고, RESTRICT는 `DEFERRABLE INITIALLY DEFERRED`를 붙여도 DELETE 문장에서 바로 실패한다. 둘 다 기본값(`NOT DEFERRABLE`)이면 검사는 문장이 끝날 때 일어난다.
+
+NO ACTION이라고 COMMIT까지 기다려 주는 것이 아니다. PostgreSQL 16에서 세 경우를 모두 돌려 확인했다.
 
 MySQL InnoDB에서는 RESTRICT와 NO ACTION이 사실상 동일하게 동작한다. 트랜잭션 내 지연 검사를 지원하지 않아서 두 옵션 모두 즉시 검사한다.
 
@@ -129,7 +133,11 @@ flowchart TD
     Q4 -->|"예"| SOFT["부모를 소프트 삭제하거나 원래 id를 이력 테이블에 남긴 뒤 SET NULL"]
 ```
 
-자식을 지우는 가지에서 감사 이력이 갈림길이 되는 이유는 MySQL InnoDB에서 CASCADE로 지워진 자식 row에는 DELETE 트리거가 발화하지 않기 때문이다. 자식 테이블에 `AFTER DELETE` 트리거로 이력을 쌓아 두었다면 PostgreSQL에서는 CASCADE 삭제에도 트리거가 돌지만(감사 테이블에 2행이 쌓였다), MySQL 8.0에서는 부모를 지워 자식 2행이 사라져도 감사 테이블이 0행이었다. 같은 스키마를 두 DB에서 쓰는 팀은 로컬 PostgreSQL에서 통과한 이력 로직이 운영 MySQL에서 조용히 비는 경우를 겪는다.
+자식을 지우는 가지에서 감사 이력이 갈림길이 되는 이유는 MySQL InnoDB에서 CASCADE로 지워진 자식 row에는 DELETE 트리거가 발화하지 않기 때문이다.
+
+자식 테이블에 `AFTER DELETE` 트리거로 이력을 쌓아 두었다면 PostgreSQL에서는 CASCADE 삭제에도 트리거가 돌지만(감사 테이블에 2행이 쌓였다), MySQL 8.0에서는 부모를 지워 자식 2행이 사라져도 감사 테이블이 0행이었다.
+
+같은 스키마를 두 DB에서 쓰는 팀은 로컬 PostgreSQL에서 통과한 이력 로직이 운영 MySQL에서 조용히 비는 경우를 겪는다.
 
 자식을 남기는 가지의 SET NULL은 "누구의 글이었는지"를 지운다. 탈퇴 사용자의 id를 나중에 추적해야 한다면 NULL로 바뀌기 전에 어딘가에 남겨 두어야 한다.
 
@@ -159,7 +167,11 @@ ALTER TABLE order_items DISABLE TRIGGER ALL;
 ALTER TABLE order_items ENABLE TRIGGER ALL;
 ```
 
-MySQL의 `foreign_key_checks=0`은 세션 레벨이라 다른 세션에 영향이 없다. PostgreSQL은 superuser 권한이 필요하다. 테이블 오너 권한의 일반 롤로 실행하면 `permission denied: "RI_ConstraintTrigger_c_16752" is a system trigger`로 거부된다. 다시 켠 뒤에도 그 사이 들어간 고아 행은 검증되지 않는다. 이 문제는 [대량 적재 뒤 무결성 재검증](#대량-적재-뒤-무결성-재검증)에서 다룬다.
+MySQL의 `foreign_key_checks=0`은 세션 레벨이라 다른 세션에 영향이 없다. PostgreSQL은 superuser 권한이 필요하다.
+
+테이블 오너 권한의 일반 롤로 실행하면 `permission denied: "RI_ConstraintTrigger_c_16752" is a system trigger`로 거부된다. 다시 켠 뒤에도 그 사이 들어간 고아 행은 검증되지 않는다.
+
+이 문제는 [대량 적재 뒤 무결성 재검증](#대량-적재-뒤-무결성-재검증)에서 다룬다.
 
 ### 애플리케이션 레벨 강제
 
@@ -177,12 +189,14 @@ FK 없이 애플리케이션 코드에서 참조 무결성을 관리하는 방�
 
 CASCADE를 여러 테이블에 걸어두면 언젠가 예상보다 훨씬 많은 row가 삭제되는 사고가 발생한다.
 
-```
-users (1 row 삭제)
-  → orders (50 rows 삭제, CASCADE)
-    → order_items (500 rows 삭제, CASCADE)
-      → item_reviews (2000 rows 삭제, CASCADE)
-        → review_images (5000 rows 삭제, CASCADE)
+아래 도식은 `users` 한 행에서 시작한 삭제가 CASCADE를 따라 자식 테이블로 번지며 행 수가 늘어나는 모습을 보여준다.
+
+```mermaid
+flowchart TD
+    U["users: 1 row 삭제"] -->|"CASCADE"| O["orders: 50 rows 삭제"]
+    O -->|"CASCADE"| OI["order_items: 500 rows 삭제"]
+    OI -->|"CASCADE"| IR["item_reviews: 2000 rows 삭제"]
+    IR -->|"CASCADE"| RI["review_images: 5000 rows 삭제"]
 ```
 
 `DELETE FROM users WHERE id = ?` 한 줄이 8000개 이상의 row를 삭제한다.
@@ -205,7 +219,11 @@ flowchart TD
     LOOKUP3 -.->|"item_reviews.item_id 인덱스 없음: 20만 행 풀스캔 200회"| SCAN3["Seq Scan"]
 ```
 
-PostgreSQL 16에서 users 1000행, orders 5만 행, order_items 20만 행, item_reviews 20만 행을 만들고 FK 세 개를 전부 `ON DELETE CASCADE`로 걸었다. 자식 FK 컬럼에 인덱스가 없을 때 `users` 한 행 삭제는 9188ms였고, 세 컬럼에 인덱스를 만든 뒤 같은 삭제는 8.6ms였다. `EXPLAIN (ANALYZE)`의 트리거 줄이 `calls=1`, `calls=50`, `calls=200`으로 찍히는데, 이 숫자가 곧 각 자식 테이블을 훑은 횟수다.
+PostgreSQL 16에서 users 1000행, orders 5만 행, order_items 20만 행, item_reviews 20만 행을 만들고 FK 세 개를 전부 `ON DELETE CASCADE`로 걸었다.
+
+자식 FK 컬럼에 인덱스가 없을 때 `users` 한 행 삭제는 9188ms였고, 세 컬럼에 인덱스를 만든 뒤 같은 삭제는 8.6ms였다.
+
+`EXPLAIN (ANALYZE)`의 트리거 줄이 `calls=1`, `calls=50`, `calls=200`으로 찍히는데, 이 숫자가 곧 각 자식 테이블을 훑은 횟수다.
 
 트리거 내부 쿼리의 플랜은 `auto_explain.log_nested_statements = on`으로 볼 수 있다. 인덱스가 없을 때 이런 쿼리가 `Seq Scan on item_reviews`로 찍혔다.
 
@@ -213,7 +231,11 @@ PostgreSQL 16에서 users 1000행, orders 5만 행, order_items 20만 행, item_
 DELETE FROM ONLY "public"."item_reviews" WHERE $1 OPERATOR(pg_catalog.=) "item_id"
 ```
 
-MySQL InnoDB는 FK를 만들 때 인덱스를 자동으로 붙이므로 이 문제가 생기기 어렵다. 그래서 PostgreSQL에서 넘어온 스키마나 PostgreSQL 쪽 마이그레이션에서 더 자주 터진다. 개발 DB는 users가 수십 행이라 이 비용이 보이지 않고, 운영에서 처음 사용자 삭제 기능을 돌릴 때 드러난다. RESTRICT나 NO ACTION도 자식 존재 여부를 같은 식으로 조회하므로 인덱스가 없으면 부모 삭제가 느려지는 건 마찬가지다.
+MySQL InnoDB는 FK를 만들 때 인덱스를 자동으로 붙이므로 이 문제가 생기기 어렵다. 그래서 PostgreSQL에서 넘어온 스키마나 PostgreSQL 쪽 마이그레이션에서 더 자주 터진다.
+
+개발 DB는 users가 수십 행이라 이 비용이 보이지 않고, 운영에서 처음 사용자 삭제 기능을 돌릴 때 드러난다.
+
+RESTRICT나 NO ACTION도 자식 존재 여부를 같은 식으로 조회하므로 인덱스가 없으면 부모 삭제가 느려지는 건 마찬가지다.
 
 ### 실제로 터지는 패턴
 
@@ -335,7 +357,11 @@ sequenceDiagram
     P-->>S2: Deadlock found when trying to get lock (1213)
 ```
 
-"자식을 넣고 부모의 카운터 컬럼을 올리는" 코드가 전형적인 진입점이다. MySQL 8.0.46에서 두 세션으로 재현하면 `SHOW ENGINE INNODB STATUS`의 `LATEST DETECTED DEADLOCK`에 양쪽 트랜잭션이 모두 `index PRIMARY of table parent ... lock mode S locks rec but not gap`을 쥔 채 `lock_mode X locks rec but not gap waiting`으로 서 있는 것이 찍힌다. 한쪽이 1213으로 롤백되고 다른 쪽은 커밋된다.
+"자식을 넣고 부모의 카운터 컬럼을 올리는" 코드가 전형적인 진입점이다.
+
+MySQL 8.0.46에서 두 세션으로 재현하면 `SHOW ENGINE INNODB STATUS`의 `LATEST DETECTED DEADLOCK`에 양쪽 트랜잭션이 모두 `index PRIMARY of table parent ... lock mode S locks rec but not gap`을 쥔 채 `lock_mode X locks rec but not gap waiting`으로 서 있는 것이 찍힌다.
+
+한쪽이 1213으로 롤백되고 다른 쪽은 커밋된다.
 
 PostgreSQL은 같은 코드에서 데드락이 나지 않는다. `FOR KEY SHARE`는 키를 바꾸지 않는 UPDATE(`NO KEY UPDATE`)와 충돌하지 않기 때문이다. 키를 건드리는 문장에서는 같은 경로가 열린다.
 
@@ -347,7 +373,9 @@ PostgreSQL은 같은 코드에서 데드락이 나지 않는다. `FOR KEY SHARE`
 
 표의 모든 칸은 두 세션을 같은 타이밍으로 돌려 확인한 결과다. 부모 `DELETE` 시나리오에서 InnoDB의 먼저 도착한 세션은 데드락이 아니라 자식이 남아 있다는 1451을 받는다. 데드락 판정은 뒤 세션이 받는다. PostgreSQL에서 `pgrowlocks`로 보면 자식 INSERT가 끝나지 않은 동안 부모 row에 `For Key Share`가 걸려 있다.
 
-카운터를 부모 테이블에 두는 설계라면 InnoDB에서는 자식 INSERT보다 부모 UPDATE를 먼저 하도록 순서를 고정한다. 첫 락이 X라 두 번째 세션이 그 앞에서 줄을 서고, S를 쥔 채 X를 기다리는 순환이 생기지 않는다. 같은 두 세션을 이 순서로 돌렸을 때 둘 다 커밋됐고 카운터는 2가 됐다. 락 모드 자체는 [MySQL InnoDB 락 심화](My_SQL_Inno_DB_Locking_Deep_Dive.md)에 정리돼 있다.
+카운터를 부모 테이블에 두는 설계라면 InnoDB에서는 자식 INSERT보다 부모 UPDATE를 먼저 하도록 순서를 고정한다. 첫 락이 X라 두 번째 세션이 그 앞에서 줄을 서고, S를 쥔 채 X를 기다리는 순환이 생기지 않는다.
+
+같은 두 세션을 이 순서로 돌렸을 때 둘 다 커밋됐고 카운터는 2가 됐다. 락 모드 자체는 [MySQL InnoDB 락 심화](My_SQL_Inno_DB_Locking_Deep_Dive.md)에 정리돼 있다.
 
 ### 두 엔진의 차이 비교표
 
@@ -372,7 +400,11 @@ PostgreSQL은 같은 코드에서 데드락이 나지 않는다. `FOR KEY SHARE`
 
 ## 운영 중인 테이블에 FK 추가
 
-수천만 행이 쌓인 테이블에 FK를 뒤늦게 붙이는 일은 `CREATE TABLE`에서 거는 것과 다르다. 확인할 것은 두 가지다. 기존 데이터에 고아 행이 있는지, 제약을 만드는 동안 쓰기가 얼마나 막히는지. 락 모드 일반론과 `lock_timeout` 재시도는 [PostgreSQL 스키마 마이그레이션](Postgre_SQL_Schema_Migration.md#외래키-추가)과 [MySQL Online DDL](My_SQL_Online_DDL.md)에 있다. 이 절은 FK여서 달라지는 부분만 적는다.
+수천만 행이 쌓인 테이블에 FK를 뒤늦게 붙이는 일은 `CREATE TABLE`에서 거는 것과 다르다.
+
+확인할 것은 두 가지다. 기존 데이터에 고아 행이 있는지, 제약을 만드는 동안 쓰기가 얼마나 막히는지.
+
+락 모드 일반론과 `lock_timeout` 재시도는 [PostgreSQL 스키마 마이그레이션](Postgre_SQL_Schema_Migration.md#외래키-추가)과 [MySQL Online DDL](My_SQL_Online_DDL.md)에 있다. 이 절은 FK여서 달라지는 부분만 적는다.
 
 ### 고아 행 먼저 찾기
 
@@ -389,7 +421,11 @@ ORDER BY cnt DESC
 LIMIT 50;
 ```
 
-10만 행 테이블에 존재하지 않는 `user_id` 5000을 2건, 7777을 1건 심고 MySQL 8.0과 PostgreSQL 16에서 같은 쿼리를 돌렸다. 두 DB 모두 이 두 값을 정확히 찾았다. 값별로 묶어 보면 삭제된 부모 id 한두 개가 수천 행을 만든 경우인지 여기저기 흩어진 경우인지 구분된다. 앞의 경우는 부모를 복원하거나 일괄 정리하면 끝나고, 뒤의 경우는 쓰는 쪽 버그를 같이 찾아야 한다. 정리 방법은 [고아 레코드](Orphan_Record.md)에 있다.
+10만 행 테이블에 존재하지 않는 `user_id` 5000을 2건, 7777을 1건 심고 MySQL 8.0과 PostgreSQL 16에서 같은 쿼리를 돌렸다. 두 DB 모두 이 두 값을 정확히 찾았다.
+
+값별로 묶어 보면 삭제된 부모 id 한두 개가 수천 행을 만든 경우인지 여기저기 흩어진 경우인지 구분된다. 앞의 경우는 부모를 복원하거나 일괄 정리하면 끝나고, 뒤의 경우는 쓰는 쪽 버그를 같이 찾아야 한다.
+
+정리 방법은 [고아 레코드](Orphan_Record.md)에 있다.
 
 두 DB의 절차는 검증하는 시점이 다르다. PostgreSQL은 제약을 먼저 걸어 새 고아를 막고 기존 행을 나중에 검증한다. MySQL의 빠른 경로는 기존 행을 검증하지 않으므로 조회가 검증 역할을 대신한다.
 
@@ -508,6 +544,8 @@ INSERT INTO members VALUES (100, 1);
 COMMIT;
 ```
 
+아래 도식은 위 트랜잭션에서 두 FK 검사가 INSERT 시점이 아니라 COMMIT 시점에 한꺼번에 일어나는 순서를 보여준다.
+
 ```mermaid
 sequenceDiagram
     participant App as 애플리케이션
@@ -542,7 +580,11 @@ COMMIT;
 
 자기 참조 FK에 `ON DELETE CASCADE`를 걸면 루트 하나를 지울 때 서브트리 전체가 재귀적으로 삭제된다. 두 DB가 이 재귀를 다루는 방식이 크게 다르다.
 
-MySQL은 CASCADE 깊이가 15단으로 제한된다. 체인 길이 15행까지는 루트 삭제가 성공했고 16행, 17행은 `3008 Foreign key cascade delete/update exceeds max depth of 15`로 실패했다. 20행 체인에서 실패했을 때는 삭제 전 20행이 삭제 시도 후에도 20행이라, 문장 전체가 롤백된다. 카테고리 트리는 보통 5단을 넘지 않지만 대댓글 스레드, 조직도, `previous_version_id`로 이어지는 이력 체인은 15단을 넘기도 한다. 이 경우 CASCADE에 맡기지 않고 깊은 쪽부터 지운다.
+MySQL은 CASCADE 깊이가 15단으로 제한된다. 체인 길이 15행까지는 루트 삭제가 성공했고 16행, 17행은 `3008 Foreign key cascade delete/update exceeds max depth of 15`로 실패했다.
+
+20행 체인에서 실패했을 때는 삭제 전 20행이 삭제 시도 후에도 20행이라, 문장 전체가 롤백된다.
+
+카테고리 트리는 보통 5단을 넘지 않지만 대댓글 스레드, 조직도, `previous_version_id`로 이어지는 이력 체인은 15단을 넘기도 한다. 이 경우 CASCADE에 맡기지 않고 깊은 쪽부터 지운다.
 
 ```sql
 CREATE TEMPORARY TABLE sub_ids AS
@@ -559,7 +601,11 @@ DELETE c FROM chain c JOIN sub_ids s ON s.id = c.id WHERE s.depth = 40;
 
 깊이 40, 41행 체인에서 `DELETE FROM chain WHERE id = 1`은 3008이었고, 이 방식으로 depth 40부터 0까지 지우자 0행이 남았다. 각 DELETE가 한 단계만 지우니 CASCADE 깊이에 걸리지 않는다.
 
-PostgreSQL에는 깊이 제한이 없다. 20만 단계 체인의 루트 삭제가 약 9초에 성공했고 스택 한도(`max_stack_depth` 2MB)에도 걸리지 않았다. 대신 자기 참조에서 `parent_id` 인덱스가 없을 때 비용이 제곱으로 늘어난다. 2만 단계 체인에서 루트를 지우는 데 인덱스가 없으면 92초, `parent_id`에 인덱스를 만들면 1.2초였다. 삭제되는 행마다 자식 조회가 한 번씩 돌고 매번 2만 행을 훑기 때문이다. 앞의 3단 CASCADE와 같은 원리가 한 테이블 안에서 반복되는 경우다.
+PostgreSQL에는 깊이 제한이 없다. 20만 단계 체인의 루트 삭제가 약 9초에 성공했고 스택 한도(`max_stack_depth` 2MB)에도 걸리지 않았다.
+
+대신 자기 참조에서 `parent_id` 인덱스가 없을 때 비용이 제곱으로 늘어난다. 2만 단계 체인에서 루트를 지우는 데 인덱스가 없으면 92초, `parent_id`에 인덱스를 만들면 1.2초였다.
+
+삭제되는 행마다 자식 조회가 한 번씩 돌고 매번 2만 행을 훑기 때문이다. 앞의 3단 CASCADE와 같은 원리가 한 테이블 안에서 반복되는 경우다.
 
 ---
 
@@ -577,7 +623,11 @@ PostgreSQL에는 깊이 제한이 없다. 20만 단계 체인의 루트 삭제�
 | `(1, NULL)` | 통과 | 23503, 같은 메시지 |
 | `(NULL, NULL)` | 통과 | 통과 |
 
-`(NULL, 99)`는 `par_id`에 99라는 값이 들어 있는데 어떤 부모도 가리키지 않는다. 그런데 SIMPLE에서는 FK가 통과시켜서 고아가 만들어진다. MySQL 8.0도 같은 입력에서 SIMPLE과 똑같이 동작했다. `MATCH FULL` 구문은 받아들이지만 무시한다. `SHOW CREATE TABLE`에 `MATCH FULL`이 남지 않고 `(NULL, 99)`가 그대로 들어갔다. MySQL에서는 복합 FK의 NULL 구멍을 FK 옵션으로 막을 수 없으므로 컬럼을 NOT NULL로 만들어 막는다.
+`(NULL, 99)`는 `par_id`에 99라는 값이 들어 있는데 어떤 부모도 가리키지 않는다. 그런데 SIMPLE에서는 FK가 통과시켜서 고아가 만들어진다.
+
+MySQL 8.0도 같은 입력에서 SIMPLE과 똑같이 동작했다. `MATCH FULL` 구문은 받아들이지만 무시한다.
+
+`SHOW CREATE TABLE`에 `MATCH FULL`이 남지 않고 `(NULL, 99)`가 그대로 들어갔다. MySQL에서는 복합 FK의 NULL 구멍을 FK 옵션으로 막을 수 없으므로 컬럼을 NOT NULL로 만들어 막는다.
 
 ### 멀티테넌트에서 다른 테넌트 참조 막기
 
@@ -601,7 +651,11 @@ CREATE TABLE orders (
 
 테넌트 1의 사용자 100, 테넌트 2의 사용자 200을 만들고 넣어 보면 다음과 같다. `orders(tenant_id=1, user_id=100)`은 통과하고, `orders(tenant_id=1, user_id=200)`은 23503이다. 같은 입력이 `user_id`만 참조하는 단일 컬럼 FK에서는 에러 없이 들어갔다.
 
-이 패턴의 조건이 세 가지 있다. 자식의 `tenant_id`와 `user_id`는 둘 다 NOT NULL이어야 한다. SIMPLE의 NULL 구멍이 여기서 그대로 보안 구멍이 되기 때문이다. 부모에는 `UNIQUE (tenant_id, id)`가 있어야 참조할 수 있다. PK가 `id` 단독이어도 이 UNIQUE를 추가로 만든다. 자식 쪽에는 `(tenant_id, user_id)` 인덱스가 필요한데 MySQL은 자동으로 만들고 PostgreSQL은 직접 만든다.
+이 패턴의 조건이 세 가지 있다. 자식의 `tenant_id`와 `user_id`는 둘 다 NOT NULL이어야 한다.
+
+SIMPLE의 NULL 구멍이 여기서 그대로 보안 구멍이 되기 때문이다. 부모에는 `UNIQUE (tenant_id, id)`가 있어야 참조할 수 있다.
+
+PK가 `id` 단독이어도 이 UNIQUE를 추가로 만든다. 자식 쪽에는 `(tenant_id, user_id)` 인덱스가 필요한데 MySQL은 자동으로 만들고 PostgreSQL은 직접 만든다.
 
 복합 FK에 `ON DELETE SET NULL`을 걸면 `tenant_id`까지 NULL로 바꾸려 해서 문제가 생긴다.
 
@@ -624,7 +678,11 @@ FK가 있는 DB를 쓰면 위반 에러가 `500`으로 새는 경로가 생긴�
 | 자식 INSERT, 부모 없음 | `errno` 1452, `code` `ER_NO_REFERENCED_ROW_2` | `code` 23503 |
 | 제약 이름 | `sqlMessage`의 `CONSTRAINT \`fk_orders_user\`` 부분을 정규식으로 추출 | `err.constraint` |
 
-MySQL은 SQLSTATE가 `23000`인데 이 값은 유니크 위반(1062)도 같다. SQLSTATE로 분기하면 둘이 섞이므로 `errno`로 구분한다. PostgreSQL은 두 방향이 같은 23503이라 에러 객체만으로는 어느 쪽인지 알기 어렵다. `err.table`은 두 경우 모두 자식 테이블(`orders_e`)이었고, `err.detail`의 `is still referenced`와 `is not present`는 `lc_messages` 설정에 따라 번역된다. 방향은 호출한 코드가 알고 있으니 그 값을 같이 넘기는 쪽이 안전하다.
+MySQL은 SQLSTATE가 `23000`인데 이 값은 유니크 위반(1062)도 같다. SQLSTATE로 분기하면 둘이 섞이므로 `errno`로 구분한다.
+
+PostgreSQL은 두 방향이 같은 23503이라 에러 객체만으로는 어느 쪽인지 알기 어렵다. `err.table`은 두 경우 모두 자식 테이블(`orders_e`)이었고, `err.detail`의 `is still referenced`와 `is not present`는 `lc_messages` 설정에 따라 번역된다.
+
+방향은 호출한 코드가 알고 있으니 그 값을 같이 넘기는 쪽이 안전하다.
 
 ```mermaid
 flowchart TD
@@ -686,11 +744,19 @@ export function toHttp(err: unknown): { status: number; body: { message: string 
 
 서비스 코드에서는 쓰기 호출을 `try/catch`로 감싸 `mapFkError(e, 'delete-parent')`를 거친 결과를 던진다. 이 코드를 `tsc --strict`로 컴파일하고 두 DB에서 부모 삭제와 자식 INSERT를 실행했을 때 네 경우 모두 409 또는 422로 매핑됐다.
 
-매핑표의 키가 되는 제약 이름은 직접 지정해야 한다. 이름을 안 주면 MySQL은 `orders_ibfk_1`, PostgreSQL은 `orders_user_id_fkey` 같은 자동 이름이 붙는데, 컬럼이나 테이블 이름이 바뀌면 이름도 달라지거나 번호가 밀린다. 사용자에게 "주문 3건이 있어 삭제할 수 없다"처럼 건수까지 보여주려면 409를 만든 뒤 `SELECT COUNT(*)`를 한 번 더 돌린다. 안내용 숫자라서 그 사이 값이 바뀌어도 상관없다.
+매핑표의 키가 되는 제약 이름은 직접 지정해야 한다. 이름을 안 주면 MySQL은 `orders_ibfk_1`, PostgreSQL은 `orders_user_id_fkey` 같은 자동 이름이 붙는데, 컬럼이나 테이블 이름이 바뀌면 이름도 달라지거나 번호가 밀린다.
+
+사용자에게 "주문 3건이 있어 삭제할 수 없다"처럼 건수까지 보여주려면 409를 만든 뒤 `SELECT COUNT(*)`를 한 번 더 돌린다. 안내용 숫자라서 그 사이 값이 바뀌어도 상관없다.
 
 ORM은 드라이버 에러를 한 번 감싸는 경우가 많다. 위 필드(`errno`, `code`, `constraint`)가 감싼 객체의 어디에 붙는지 먼저 확인하고 매핑 함수에 넘긴다.
 
-FK 위반 뒤 트랜잭션의 상태도 두 DB가 다르다. MySQL은 실패한 문장만 롤백하고 트랜잭션은 이어진다. 한 트랜잭션에 사용자 50 INSERT, 존재하지 않는 부모를 가진 주문 INSERT(1452), 사용자 50을 가진 주문 51 INSERT를 순서대로 실행하면 마지막 COMMIT까지 성공했고 사용자 50과 주문 51이 모두 남았다. PostgreSQL은 같은 순서에서 `current transaction is aborted, commands ignored until end of transaction block`이 나고 COMMIT 후에 사용자 50이 없었다. PostgreSQL에서 FK 위반을 잡고 계속 진행하려면 해당 문장 앞에 `SAVEPOINT`를 잡고 `ROLLBACK TO`로 돌아간다. 이 방식으로 사용자 60과 주문 61이 정상적으로 커밋되는 것을 확인했다.
+FK 위반 뒤 트랜잭션의 상태도 두 DB가 다르다. MySQL은 실패한 문장만 롤백하고 트랜잭션은 이어진다.
+
+한 트랜잭션에 사용자 50 INSERT, 존재하지 않는 부모를 가진 주문 INSERT(1452), 사용자 50을 가진 주문 51 INSERT를 순서대로 실행하면 마지막 COMMIT까지 성공했고 사용자 50과 주문 51이 모두 남았다.
+
+PostgreSQL은 같은 순서에서 `current transaction is aborted, commands ignored until end of transaction block`이 나고 COMMIT 후에 사용자 50이 없었다.
+
+PostgreSQL에서 FK 위반을 잡고 계속 진행하려면 해당 문장 앞에 `SAVEPOINT`를 잡고 `ROLLBACK TO`로 돌아간다. 이 방식으로 사용자 60과 주문 61이 정상적으로 커밋되는 것을 확인했다.
 
 ---
 
@@ -706,6 +772,8 @@ FK 위반 뒤 트랜잭션의 상태도 두 DB가 다르다. MySQL은 실패한 
 | 켠 직후 기존 고아 | 그대로 남음 | 그대로 남음 |
 | 켠 직후 새 고아 INSERT | 23503 | 1452 |
 | 재검증 명령 | `VALIDATE CONSTRAINT`는 이미 `convalidated = t`라 아무것도 검사하지 않음 | 없음 |
+
+아래 도식은 FK를 끄고 적재한 뒤 다시 켜도 기존 행은 검사되지 않으므로, 고아 조회 쿼리가 0건이 될 때까지 정리를 반복하는 흐름을 보여준다.
 
 ```mermaid
 flowchart LR
@@ -732,9 +800,17 @@ ALTER TABLE line_items
 ALTER TABLE line_items VALIDATE CONSTRAINT fk_li_order;
 ```
 
-고아 1건(order_id 999)을 적재한 상태에서 `VALIDATE`가 23503으로 실패했고 `convalidated`는 `f`였다. 그 행을 지운 뒤 다시 실행하자 `t`가 됐다. 이 방식의 단점은 `DROP` 구간 동안 그 테이블에 FK가 없다는 점이다. 적재 중에 그 테이블에 쓰는 다른 경로가 있다면 그 쓰기도 검사를 받지 않으므로, 적재 창을 짧게 잡거나 다른 쓰기를 막아 둔다. `DROP CONSTRAINT`는 `ACCESS EXCLUSIVE` 락을 잡으니 `lock_timeout`을 같이 건다.
+고아 1건(order_id 999)을 적재한 상태에서 `VALIDATE`가 23503으로 실패했고 `convalidated`는 `f`였다. 그 행을 지운 뒤 다시 실행하자 `t`가 됐다.
 
-MySQL에는 `VALIDATE`에 해당하는 명령이 없다. `foreign_key_checks`를 다시 켠 뒤 앞의 고아 조회 쿼리를 돌려 결과가 0건인지 본다. FK를 삭제하고 `foreign_key_checks=1`에서 다시 추가하면 검증이 되지만, 고아가 남아 있으면 1452로 실패하고 그때는 FK가 이미 지워진 상태다. 실패 직후 `information_schema`에서 해당 테이블의 FK 개수가 0이었다. 조회로 먼저 고아를 없앤 뒤에 재생성한다. 이 경로는 COPY와 `LOCK=SHARED`라 큰 테이블에서는 쓰기가 막히므로, 운영 중인 테이블에서는 조회로 확인하는 쪽이 현실적이다.
+이 방식의 단점은 `DROP` 구간 동안 그 테이블에 FK가 없다는 점이다. 적재 중에 그 테이블에 쓰는 다른 경로가 있다면 그 쓰기도 검사를 받지 않으므로, 적재 창을 짧게 잡거나 다른 쓰기를 막아 둔다.
+
+`DROP CONSTRAINT`는 `ACCESS EXCLUSIVE` 락을 잡으니 `lock_timeout`을 같이 건다.
+
+MySQL에는 `VALIDATE`에 해당하는 명령이 없다. `foreign_key_checks`를 다시 켠 뒤 앞의 고아 조회 쿼리를 돌려 결과가 0건인지 본다.
+
+FK를 삭제하고 `foreign_key_checks=1`에서 다시 추가하면 검증이 되지만, 고아가 남아 있으면 1452로 실패하고 그때는 FK가 이미 지워진 상태다. 실패 직후 `information_schema`에서 해당 테이블의 FK 개수가 0이었다.
+
+조회로 먼저 고아를 없앤 뒤에 재생성한다. 이 경로는 COPY와 `LOCK=SHARED`라 큰 테이블에서는 쓰기가 막히므로, 운영 중인 테이블에서는 조회로 확인하는 쪽이 현실적이다.
 
 적재 결과를 검증할 때 거는 쿼리는 FK 한 건마다 하나씩 만들어 둔다. 적재 스크립트 마지막에 이 쿼리가 0건이 아니면 실패로 종료하게 만들면, 켜고 잊어버리는 일이 없다. 고아가 이미 쌓인 뒤의 정리는 [고아 레코드](Orphan_Record.md)에 있다.
 
