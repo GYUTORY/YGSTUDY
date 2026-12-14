@@ -1,14 +1,14 @@
 ---
 title: 소프트 삭제
 tags: [database, mysql, postgresql, rdbms, cache, elasticsearch]
-updated: 2026-10-21
+updated: 2026-12-14
 ---
 
 # 소프트 삭제
 
 행을 실제로 지우지 않고 삭제됐다는 표시만 남기는 패턴이다. 데이터를 물리적으로 제거하는 하드 삭제와 달리 row는 테이블에 남아 있고, 애플리케이션이 삭제 여부를 나타내는 컬럼을 보고 필터링한다.
 
-쓰는 이유는 명확하다. 데이터 복구, 감사 이력 보존, 참조 관계 유지다. 그런데 단순해 보이는 이 패턴이 실무에서 꽤 다양한 방식으로 문제를 일으킨다.
+쓰는 이유는 명확하다. 데이터 복구, 감사 이력 보존, 참조 관계 유지다. 그런데 단순해 보이는 이 패턴이 실무에서 꽤 여러 군데서 문제를 일으킨다.
 
 ---
 
@@ -108,7 +108,9 @@ flowchart TD
 | 아카이브 테이블 | 삭제 후 조회가 드물고 비율이 높을 때 | 복구 요청이 잦을 때. 이동과 복귀 비용이 든다 |
 | 이력 테이블 | 삭제 전 값과 변경 주체를 남겨야 할 때 | 복구를 이 테이블에서 하려고 할 때. 이력은 증거지 원본이 아니다 |
 
-`status` 컬럼에 삭제를 끼워 넣는 선택은 나중에 후회하는 경우가 많다. 휴면 계정이 탈퇴하는 경우처럼 두 상태가 겹치는 순간 enum 하나로는 표현이 안 되고, 복구할 때 "삭제 직전 상태"를 어디선가 따로 기억해야 한다. 상태가 정말 한 줄로 이어지는 흐름일 때만 쓴다. 이력 테이블은 위 선택지와 배타적이지 않아서, `deleted_at`을 쓰면서 감사 테이블을 병행하는 조합이 가장 흔하다.
+`status` 컬럼에 삭제를 끼워 넣는 선택은 나중에 후회하는 경우가 많다. 휴면 계정이 탈퇴하는 경우처럼 두 상태가 겹치는 순간 enum 하나로는 표현이 안 되고, 복구할 때 "삭제 직전 상태"를 어디선가 따로 기억해야 한다.
+
+상태가 정말 한 줄로 이어지는 흐름일 때만 쓴다. 이력 테이블은 위 선택지와 배타적이지 않아서, `deleted_at`을 쓰면서 감사 테이블을 병행하는 조합이 가장 흔하다.
 
 ---
 
@@ -135,7 +137,9 @@ CREATE INDEX idx_orders_user_id_active
 
 부분 인덱스의 장점은 인덱스 크기다. 삭제된 행 50%가 인덱스에서 제외되면 인덱스가 절반 크기로 줄어들고, 메모리 사용량과 스캔 비용이 줄어든다. 쿼리에서 `WHERE deleted_at IS NULL`을 명시하면 옵티마이저가 부분 인덱스를 선택한다.
 
-주의할 점이 있다. 부분 인덱스는 `WHERE deleted_at IS NULL` 조건이 쿼리에 정확히 있을 때만 동작한다. `WHERE deleted_at IS NULL AND user_id = 123`은 부분 인덱스를 쓸 수 있지만, `WHERE deleted_at IS NULL OR is_admin = true`처럼 조건이 복잡해지면 옵티마이저가 부분 인덱스를 포기하고 전체 테이블 스캔으로 빠지는 경우가 있다. `EXPLAIN ANALYZE`로 실행 계획을 확인해야 한다.
+주의할 점이 있다. 부분 인덱스는 `WHERE deleted_at IS NULL` 조건이 쿼리에 정확히 있을 때만 동작한다.
+
+`WHERE deleted_at IS NULL AND user_id = 123`은 부분 인덱스를 쓸 수 있지만, `WHERE deleted_at IS NULL OR is_admin = true`처럼 조건이 복잡해지면 옵티마이저가 부분 인덱스를 포기하고 전체 테이블 스캔으로 빠지는 경우가 있다. `EXPLAIN ANALYZE`로 실행 계획을 확인해야 한다.
 
 ### MySQL: 복합 인덱스
 
@@ -153,7 +157,9 @@ CREATE INDEX idx_users_email_deleted
 
 컬럼 순서 선택이 중요하다. `(email, deleted_at)` 순서면 특정 email을 조회하면서 `deleted_at IS NULL`을 필터로 추가하는 쿼리에 적합하다. 반대로 `(deleted_at, email)`은 삭제되지 않은 전체 사용자를 email 순서로 스캔할 때 유리하다.
 
-MySQL에서 `deleted_at IS NULL` 조건은 NULL 범위 스캔으로 처리된다. InnoDB B-Tree에서 NULL은 가장 작은 값으로 정렬되므로 `deleted_at IS NULL`은 인덱스 앞 부분에 집중된 범위 스캔이 된다. 삭제 비율이 낮으면 이 범위가 좁아서 효율적이지만, 삭제된 행이 많으면 NULL이 아닌 범위가 늘어나고 스캔 범위 자체가 줄어든다. 오히려 삭제가 많을수록 인덱스 효율이 좋아지는 구조다.
+MySQL에서 `deleted_at IS NULL` 조건은 NULL 범위 스캔으로 처리된다. InnoDB B-Tree에서 NULL은 가장 작은 값으로 정렬되므로 `deleted_at IS NULL`은 인덱스 앞 부분에 집중된 범위 스캔이 된다.
+
+삭제 비율이 낮으면 이 범위가 좁아서 효율적이지만, 삭제된 행이 많으면 NULL이 아닌 범위가 늘어나고 스캔 범위 자체가 줄어든다. 오히려 삭제가 많을수록 인덱스 효율이 좋아지는 구조다.
 
 ### 실제 성능 저하 사례
 
@@ -167,7 +173,9 @@ ORDER BY created_at DESC
 LIMIT 20;
 ```
 
-`user_id` 단독 인덱스만 있을 때, MySQL은 `user_id = 123`으로 row를 찾은 다음 `deleted_at IS NULL`을 필터로 걸고 정렬한다. user_id = 123인 게시물이 1만 건이고 그 중 삭제된 게 8천 건이면, 인덱스로 1만 건을 가져와서 8천 건을 버리고 2천 건에서 정렬해서 20건을 반환한다. 인덱스를 써도 실제로는 거의 풀스캔에 가까운 비용이 된다.
+`user_id` 단독 인덱스만 있을 때, MySQL은 `user_id = 123`으로 row를 찾은 다음 `deleted_at IS NULL`을 필터로 걸고 정렬한다. user_id = 123인 게시물이 1만 건이고 그 중 삭제된 게 8천 건이면, 인덱스로 1만 건을 가져와서 8천 건을 버리고 2천 건에서 정렬해서 20건을 반환한다.
+
+인덱스를 써도 실제로는 거의 풀스캔에 가까운 비용이 된다.
 
 아래 도식은 같은 쿼리가 인덱스 구성에 따라 읽는 행 수가 어떻게 달라지는지 비교한 것이다. 왼쪽은 위 설명 그대로이고, 오른쪽은 바로 이어서 나오는 복합 인덱스를 쓴 경우다.
 
@@ -264,7 +272,9 @@ CREATE UNIQUE INDEX uq_users_email_deleted
   ON users (email, deleted_at);
 ```
 
-이 인덱스는 흔히 추천되지만 의도대로 동작하지 않는다. 유니크 인덱스는 NULL을 서로 다른 값으로 취급한다(MySQL, PostgreSQL 모두 기본 동작이 그렇다). 활성 행은 `deleted_at`이 전부 NULL이라서 같은 email의 활성 행이 둘 있어도 `(email, NULL)` 쌍이 서로 다른 것으로 비교되어 통과한다. 삭제된 행끼리는 `deleted_at` 값이 달라 통과하니, 결과적으로 이 인덱스는 아무것도 막지 않는다. 가입 API가 SELECT로 중복을 먼저 확인하는 구조라면 경쟁 조건에서 같은 email의 활성 계정 두 개가 생긴다.
+이 인덱스는 흔히 추천되지만 의도대로 동작하지 않는다. 유니크 인덱스는 NULL을 서로 다른 값으로 취급한다(MySQL, PostgreSQL 모두 기본 동작이 그렇다). 활성 행은 `deleted_at`이 전부 NULL이라서 같은 email의 활성 행이 둘 있어도 `(email, NULL)` 쌍이 서로 다른 것으로 비교되어 통과한다.
+
+삭제된 행끼리는 `deleted_at` 값이 달라 통과하니, 결과적으로 이 인덱스는 아무것도 막지 않는다. 가입 API가 SELECT로 중복을 먼저 확인하는 구조라면 경쟁 조건에서 같은 email의 활성 계정 두 개가 생긴다.
 
 이 방식을 쓰려면 활성 행의 `deleted_at`을 NULL이 아닌 센티넬 값(예: `'9999-12-31'`)으로 두거나, PostgreSQL 15 이상의 `NULLS NOT DISTINCT`를 써야 한다. 센티넬은 `deleted_at IS NULL` 필터를 쓰는 모든 쿼리를 바꿔야 해서 기존 시스템에는 비용이 크다.
 
@@ -383,7 +393,11 @@ UPDATE users  SET deleted_at = @ts WHERE id = 123 AND deleted_at IS NULL;
 COMMIT;
 ```
 
-MySQL의 `NOW()`는 문장마다 새로 평가되는 시각이라 세 UPDATE에 `NOW()`를 그대로 쓰면 값이 어긋날 수 있다. 사용자 변수에 한 번 담아서 쓴다. PostgreSQL의 `now()`는 트랜잭션 시작 시각을 돌려주므로 같은 트랜잭션 안에서는 자연스럽게 일치한다. 컬럼 정밀도도 `TIMESTAMP(6)`처럼 마이크로초까지 잡아야 한다. 초 단위 정밀도면 같은 초에 따로 지워진 행이 섞인다.
+MySQL의 `NOW()`는 문장마다 새로 평가되는 시각이라 세 UPDATE에 `NOW()`를 그대로 쓰면 값이 어긋날 수 있다. 사용자 변수에 한 번 담아서 쓴다.
+
+PostgreSQL의 `now()`는 트랜잭션 시작 시각을 돌려주므로 같은 트랜잭션 안에서는 자연스럽게 일치한다. 컬럼 정밀도도 `TIMESTAMP(6)`처럼 마이크로초까지 잡아야 한다.
+
+초 단위 정밀도면 같은 초에 따로 지워진 행이 섞인다.
 
 복구는 반대 순서로, 아직 삭제 상태인 부모의 `deleted_at`을 기준값으로 읽어서 일치하는 자식만 되살린다.
 
@@ -462,7 +476,9 @@ WHERE deleted_at < NOW() - INTERVAL 7 YEAR;
 
 소프트 삭제 패턴에서 쿼리 성능 저하가 나타나는 주요 경로는 세 가지다.
 
-**ORM의 자동 필터 누락**: TypeORM의 `@DeleteDateColumn`이나 Hibernate의 `@Where` 같은 ORM 수준 소프트 삭제 필터는 편리하지만, 네이티브 쿼리를 실행하거나 QueryBuilder를 잘못 쓰면 필터가 적용 안 된 쿼리가 나간다. `SHOW PROCESSLIST`나 slow query log에서 `deleted_at IS NULL` 조건 없이 나가는 쿼리를 잡아내야 한다.
+**ORM의 자동 필터 누락**: TypeORM의 `@DeleteDateColumn`이나 Hibernate의 `@Where` 같은 ORM 수준 소프트 삭제 필터는 편리하지만, 네이티브 쿼리를 실행하거나 QueryBuilder를 잘못 쓰면 필터가 적용 안 된 쿼리가 나간다.
+
+`SHOW PROCESSLIST`나 slow query log에서 `deleted_at IS NULL` 조건 없이 나가는 쿼리를 잡아내야 한다.
 
 ```typescript
 // TypeORM: softDelete 설정 시
@@ -504,7 +520,9 @@ PostgreSQL에서는 부분 인덱스가 있으면 `COUNT(*) WHERE deleted_at IS 
 
 ## 삭제가 하위 시스템으로 번지는 경로
 
-DB 행에 `deleted_at`을 채우는 것은 삭제의 시작일 뿐이다. 같은 데이터가 Redis에 캐시돼 있고, Elasticsearch에 색인돼 있고, Debezium이 읽어 Kafka로 내보내고, 웨어하우스에 적재된다. 이 중 한 곳이라도 삭제를 못 받으면 DB에서는 지워진 데이터가 화면에 나온다. 탈퇴한 사용자가 검색에 걸리거나, 삭제한 게시물이 캐시 TTL 동안 열리는 문제는 대부분 이 경로에서 생긴다.
+DB 행에 `deleted_at`을 채우는 것은 삭제의 시작일 뿐이다. 같은 데이터가 Redis에 캐시돼 있고, Elasticsearch에 색인돼 있고, Debezium이 읽어 Kafka로 내보내고, 웨어하우스에 적재된다.
+
+이 중 한 곳이라도 삭제를 못 받으면 DB에서는 지워진 데이터가 화면에 나온다. 탈퇴한 사용자가 검색에 걸리거나, 삭제한 게시물이 캐시 TTL 동안 열리는 문제는 대부분 이 경로에서 생긴다.
 
 아래 시퀀스는 삭제 요청 한 건이 어디로 퍼지는지와, 각 갈래에서 전파가 끊기면 데이터가 노출되는 지점을 표시한다. 노출 지점 1~4가 그 위치다.
 
@@ -548,7 +566,11 @@ sequenceDiagram
 
 ### Redis는 커밋 이후에 지운다
 
-트랜잭션 안에서 캐시를 먼저 지우면, 커밋 전에 다른 요청이 옛 행을 읽어 캐시에 다시 채운다. 지우는 시점은 커밋 이후다. 그래도 읽기 쪽이 커밋 직전에 옛 값을 읽고 DEL 이후에 캐시에 쓰는 경쟁은 남는다. 이 경우 TTL이 마지막 방어선이라서, 삭제와 관련 있는 캐시는 TTL을 길게 잡지 않는다. DEL 호출이 실패해도 요청은 이미 커밋됐으니 재시도 큐에 넣거나, CDC 이벤트를 소비해서 같은 키를 한 번 더 지우는 방식으로 이중화한다.
+트랜잭션 안에서 캐시를 먼저 지우면, 커밋 전에 다른 요청이 옛 행을 읽어 캐시에 다시 채운다. 지우는 시점은 커밋 이후다.
+
+그래도 읽기 쪽이 커밋 직전에 옛 값을 읽고 DEL 이후에 캐시에 쓰는 경쟁은 남는다. 이 경우 TTL이 마지막 방어선이라서, 삭제와 관련 있는 캐시는 TTL을 길게 잡지 않는다.
+
+DEL 호출이 실패해도 요청은 이미 커밋됐으니 재시도 큐에 넣거나, CDC 이벤트를 소비해서 같은 키를 한 번 더 지우는 방식으로 이중화한다.
 
 ### Elasticsearch는 순서 역전을 조심한다
 
@@ -578,7 +600,11 @@ async function apply(ev: UserChange): Promise<void> {
 
 ### Debezium에서 삭제는 두 종류다
 
-소프트 삭제는 DB 입장에서 UPDATE라서 `op=u` 이벤트로 나간다. 삭제 이벤트가 아니다. 소비자가 `op=d`만 삭제로 처리하면 소프트 삭제를 영영 못 받는다. 반대로 purge 배치가 물리 삭제를 하면 그때서야 `op=d` 이벤트가 나가고, 이어서 같은 키의 값이 null인 tombstone 레코드가 한 번 더 나간다. tombstone은 Kafka 로그 컴팩션이 해당 키를 지우게 하려는 레코드인데, 소비자가 value를 역직렬화하다가 null을 만나 NPE로 죽는 일이 흔하다.
+소프트 삭제는 DB 입장에서 UPDATE라서 `op=u` 이벤트로 나간다. 삭제 이벤트가 아니다.
+
+소비자가 `op=d`만 삭제로 처리하면 소프트 삭제를 영영 못 받는다. 반대로 purge 배치가 물리 삭제를 하면 그때서야 `op=d` 이벤트가 나가고, 이어서 같은 키의 값이 null인 tombstone 레코드가 한 번 더 나간다.
+
+tombstone은 Kafka 로그 컴팩션이 해당 키를 지우게 하려는 레코드인데, 소비자가 value를 역직렬화하다가 null을 만나 NPE로 죽는 일이 흔하다.
 
 ```json
 {
@@ -590,13 +616,17 @@ async function apply(ev: UserChange): Promise<void> {
 }
 ```
 
-`ExtractNewRecordState`의 삭제 처리 옵션 이름은 Debezium 버전마다 다르다(`delete.handling.mode`가 이후 버전에서 `delete.tombstone.handling.mode`로 바뀌는 식이다). 쓰는 버전의 문서를 확인하고, `rewrite`는 삭제 이벤트를 `__deleted` 필드가 붙은 일반 레코드로 바꿔 준다는 정도로만 기억한다. 소비자 코드는 value가 null인 레코드를 먼저 걸러내야 한다. [CDC 파이프라인](CDC_Pipeline.md) 문서의 소비자 멱등성 부분을 같이 본다.
+`ExtractNewRecordState`의 삭제 처리 옵션 이름은 Debezium 버전마다 다르다(`delete.handling.mode`가 이후 버전에서 `delete.tombstone.handling.mode`로 바뀌는 식이다). 쓰는 버전의 문서를 확인하고, `rewrite`는 삭제 이벤트를 `__deleted` 필드가 붙은 일반 레코드로 바꿔 준다는 정도로만 기억한다.
+
+소비자 코드는 value가 null인 레코드를 먼저 걸러내야 한다. [CDC 파이프라인](CDC_Pipeline.md) 문서의 소비자 멱등성 부분을 같이 본다.
 
 purge가 청크 단위로 수만 행을 지우면 같은 수의 `op=d`와 tombstone이 한꺼번에 흘러간다. 이미 소프트 삭제 시점에 지운 문서에 대한 delete가 대량으로 오는 셈이라, 소비자는 존재하지 않는 문서의 삭제를 에러로 취급하지 않아야 한다.
 
 ### 웨어하우스 적재
 
-`updated_at` 기준의 증분 적재는 소프트 삭제를 잡아낼 수 있다. `deleted_at`을 채우는 UPDATE가 `updated_at`도 같이 바꾼다는 전제에서다. MySQL의 `ON UPDATE CURRENT_TIMESTAMP`는 컬럼이 바뀌면 자동으로 갱신해 주지만, 트리거나 ORM을 우회한 배치 UPDATE는 `updated_at`을 안 건드리는 경우가 있어서 삭제가 증분에서 빠진다.
+`updated_at` 기준의 증분 적재는 소프트 삭제를 잡아낼 수 있다.
+
+`deleted_at`을 채우는 UPDATE가 `updated_at`도 같이 바꾼다는 전제에서다. MySQL의 `ON UPDATE CURRENT_TIMESTAMP`는 컬럼이 바뀌면 자동으로 갱신해 주지만, 트리거나 ORM을 우회한 배치 UPDATE는 `updated_at`을 안 건드리는 경우가 있어서 삭제가 증분에서 빠진다.
 
 물리 삭제는 증분 적재가 원천적으로 못 잡는다. 지워진 행은 `updated_at`을 가질 수 없다. 그래서 purge 이후에는 웨어하우스에 행이 남는다. 보존 기간이 지난 개인정보를 purge했는데 웨어하우스에 그대로 있으면 삭제 의무를 지킨 것이 아니다. CDC의 `op=d`로 웨어하우스에도 DELETE를 보내거나, 주기적으로 키 목록을 대조해서 사라진 키를 지우는 작업이 따로 필요하다.
 
@@ -622,7 +652,9 @@ UPDATE posts p
  WHERE p.id = gone.post_id;
 ```
 
-MySQL의 CTE는 SELECT만 지원해서 같은 방식을 못 쓴다. 한 트랜잭션에서 첫 UPDATE의 affected rows가 1일 때만 두 번째 UPDATE를 실행하도록 애플리케이션에서 분기한다. 복구는 반대로 `deleted_at IS NOT NULL`인 행이 실제로 복구됐을 때만 카운터를 올린다. 연쇄 삭제에서는 자식 수만큼 한 번에 빼야 하므로, 행마다 감소시키지 말고 `COUNT(*)`로 센 값을 한 번에 반영한다.
+MySQL의 CTE는 SELECT만 지원해서 같은 방식을 못 쓴다. 한 트랜잭션에서 첫 UPDATE의 affected rows가 1일 때만 두 번째 UPDATE를 실행하도록 애플리케이션에서 분기한다.
+
+복구는 반대로 `deleted_at IS NOT NULL`인 행이 실제로 복구됐을 때만 카운터를 올린다. 연쇄 삭제에서는 자식 수만큼 한 번에 빼야 하므로, 행마다 감소시키지 말고 `COUNT(*)`로 센 값을 한 번에 반영한다.
 
 카운터는 반드시 어긋난다. 경로가 하나라도 빠지면(관리자 도구의 직접 SQL, 오래된 배치) 그때부터 틀린다. 대조 쿼리를 주기적으로 돌려서 어긋난 행을 보정한다.
 
@@ -668,7 +700,11 @@ WITH CHECK OPTION;
 GRANT SELECT, INSERT, UPDATE ON app_db.active_users TO 'app'@'%';
 ```
 
-`WITH CHECK OPTION`이 있으면 뷰를 통한 INSERT와 UPDATE가 뷰 조건을 벗어나는 결과를 만들지 못한다. 반대 효과도 있다. 뷰를 통해 `deleted_at`을 채우면 결과 행이 뷰에서 사라지므로 거부된다. 소프트 삭제는 기반 테이블 권한이 있는 별도 경로(저장 프로시저를 `SQL SECURITY DEFINER`로 만들어 호출)에서 해야 한다. 이 제약이 오히려 "일반 코드가 삭제와 복구를 직접 못 한다"는 보장으로 쓰이기도 한다.
+`WITH CHECK OPTION`이 있으면 뷰로 하는 INSERT와 UPDATE가 뷰 조건을 벗어나는 결과를 만들지 못한다. 반대 효과도 있다.
+
+뷰에서 `deleted_at`을 채우는 UPDATE는 결과 행이 뷰에서 사라지므로 거부된다. 소프트 삭제는 기반 테이블 권한이 있는 별도 경로(저장 프로시저를 `SQL SECURITY DEFINER`로 만들어 호출)에서 해야 한다.
+
+이 제약이 오히려 "일반 코드가 삭제와 복구를 직접 못 한다"는 보장으로 쓰이기도 한다.
 
 관리자 화면이 삭제된 행도 봐야 하면 `all_users` 같은 뷰를 따로 만들어 해당 계정에만 연다.
 
@@ -708,6 +744,8 @@ CREATE ROLE maintenance LOGIN BYPASSRLS;
 소프트 삭제 행이 쌓인 테이블은 쿼리 자체가 같아도 어느 날부터 느려진다. 인덱스가 사라진 것이 아니라 옵티마이저의 행 수 추정이 어긋나서 다른 계획을 고르기 때문이다. 원인은 두 가지다. 통계가 삭제 이전 상태에 머물러 있거나, 통계가 컬럼을 서로 독립으로 가정한다.
 
 [쿼리 옵티마이저](쿼리_옵티마이저.md)가 `deleted_at IS NULL`의 선택도를 어떻게 추정하는지가 출발점이다. 이 조건이 전체 행의 몇 퍼센트에 해당하는지는 컬럼 통계(NULL 비율)에서 나오고, `user_id = 123`의 선택도는 별도 통계에서 나온다. 두 조건이 AND로 묶이면 각 비율을 곱한다.
+
+아래 도식은 같은 조건에서 실제 활성 행 수와 독립 가정으로 추정한 행 수가 어떻게 갈라지는지 보여준다. 두 값의 차이가 계획이 뒤집히는 출발점이다.
 
 ```mermaid
 flowchart LR
@@ -755,7 +793,11 @@ SELECT COLUMN_NAME, HISTOGRAM->>'$."last-updated"' AS last_updated
  WHERE TABLE_NAME = 'posts';
 ```
 
-히스토그램은 자동으로 갱신되지 않는다. 대량 삭제나 purge 이후에 직접 다시 만들어야 한다. 컬럼별로 따로 만들기 때문에 `user_id`와 `deleted_at`의 상관은 여기서도 모른다. 인덱스가 걸린 컬럼은 옵티마이저가 인덱스 범위를 직접 찔러서 행 수를 세는 경우도 있어서, 히스토그램이 효과를 내는 곳은 주로 인덱스가 없는 컬럼의 필터와 조인 순서 판단이다. 이 부분의 실제 효과는 EXPLAIN의 `filtered` 값이 바뀌는지로 확인한다.
+히스토그램은 자동으로 갱신되지 않는다. 대량 삭제나 purge 이후에 직접 다시 만들어야 한다.
+
+컬럼별로 따로 만들기 때문에 `user_id`와 `deleted_at`의 상관은 여기서도 모른다. 인덱스가 걸린 컬럼은 옵티마이저가 인덱스 범위를 직접 찔러서 행 수를 세는 경우도 있어서, 히스토그램이 효과를 내는 곳은 주로 인덱스가 없는 컬럼의 필터와 조인 순서 판단이다.
+
+이 부분의 실제 효과는 EXPLAIN의 `filtered` 값이 바뀌는지로 확인한다.
 
 두 DB 모두 purge가 끝난 뒤에 ANALYZE를 한 번 돌리는 것을 배치의 마지막 단계에 넣어 둔다.
 
@@ -808,17 +850,29 @@ WITH victim AS (
 DELETE FROM orders o USING victim v WHERE o.id = v.id;
 ```
 
-PostgreSQL에는 `DELETE ... LIMIT`이 없어서 서브쿼리로 id를 먼저 뽑는다. `SKIP LOCKED`는 다른 트랜잭션이 잡고 있는 행을 건너뛰어 purge가 서비스 쓰기를 기다리지 않게 한다. 활성 행용 부분 인덱스(`WHERE deleted_at IS NULL`)는 이 조회에 쓰이지 않는다. purge 대상 조회용으로 `IS NOT NULL` 쪽 부분 인덱스를 따로 만들면, 삭제 행이 전체의 일부일 때 크기도 작다. 이 인덱스에 걸려 있는 행은 지워지면서 같이 빠지므로 크기가 계속 줄어든다. [부분 인덱스](부분_인덱스.md) 문서에 조건 일치 규칙이 있다.
+PostgreSQL에는 `DELETE ... LIMIT`이 없어서 서브쿼리로 id를 먼저 뽑는다. `SKIP LOCKED`는 다른 트랜잭션이 잡고 있는 행을 건너뛰어 purge가 서비스 쓰기를 기다리지 않게 한다.
+
+활성 행용 부분 인덱스(`WHERE deleted_at IS NULL`)는 이 조회에 쓰이지 않는다. purge 대상 조회용으로 `IS NOT NULL` 쪽 부분 인덱스를 따로 만들면, 삭제 행이 전체의 일부일 때 크기도 작다.
+
+이 인덱스에 걸려 있는 행은 지워지면서 같이 빠지므로 크기가 계속 줄어든다. [부분 인덱스](부분_인덱스.md) 문서에 조건 일치 규칙이 있다.
 
 MySQL은 부분 인덱스가 없어서 `(deleted_at, id)` 인덱스 하나가 활성 행의 NULL 엔트리까지 함께 가진다. `deleted_at < X` 범위 조회는 NULL을 건너뛰고 오래된 쪽부터 읽으므로 비용은 작다.
 
 ### 락과 복제 지연
 
-InnoDB의 DELETE는 스캔한 인덱스 레코드에 락을 건다. REPEATABLE READ에서는 범위의 시작 지점에 걸리는 갭 락 때문에 신규 INSERT가 잠깐 대기하는 경우가 있다. purge 세션만 `SET SESSION transaction_isolation = 'READ-COMMITTED'`로 낮추면 갭 락이 줄어든다. 청크 크기는 처음에 작게 시작해서 슬로우 쿼리 로그와 락 대기를 보면서 키운다.
+InnoDB의 DELETE는 스캔한 인덱스 레코드에 락을 건다. REPEATABLE READ에서는 범위의 시작 지점에 걸리는 갭 락 때문에 신규 INSERT가 잠깐 대기하는 경우가 있다.
 
-복제 지연은 청크 사이의 대기 시간으로 제어한다. 대기 시간을 고정으로 두는 것보다 매 청크 후에 지연을 읽어서 임계값을 넘으면 멈추는 쪽이 안전하다. MySQL은 `SHOW REPLICA STATUS`의 `Seconds_Behind_Source`, PostgreSQL은 `pg_stat_replication`의 `replay_lag`를 본다. 읽기 전용 복제본에서 이 지연이 곧 삭제 데이터가 보이는 시간이므로, 소프트 삭제 직후 복제본 조회에 노출될 수 있다는 점은 [읽기 전용 복제본](읽기_전용_복제본.md)에서 다룬다.
+purge 세션만 `SET SESSION transaction_isolation = 'READ-COMMITTED'`로 낮추면 갭 락이 줄어든다. 청크 크기는 처음에 작게 시작해서 슬로우 쿼리 로그와 락 대기를 보면서 키운다.
 
-지운 뒤에도 파일이 줄지 않는다. PostgreSQL은 DELETE가 행을 죽은 튜플로 표시할 뿐이고, 일반 VACUUM은 빈 공간을 재사용 가능하게 만들 뿐 파일을 OS에 돌려주지 않는다(맨 끝 페이지가 전부 비었을 때만 잘라낸다). InnoDB도 `.ibd` 파일이 그대로다. 공간을 실제로 돌려받으려면 `pg_repack`이나 `OPTIMIZE TABLE`, [gh-ost](gh_ost.md) 같은 테이블 재구성이 필요하다.
+복제 지연은 청크 사이의 대기 시간으로 제어한다. 대기 시간을 고정으로 두는 것보다 매 청크 후에 지연을 읽어서 임계값을 넘으면 멈추는 쪽이 안전하다.
+
+MySQL은 `SHOW REPLICA STATUS`의 `Seconds_Behind_Source`, PostgreSQL은 `pg_stat_replication`의 `replay_lag`를 본다. 읽기 전용 복제본에서 이 지연이 곧 삭제 데이터가 보이는 시간이므로, 소프트 삭제 직후 복제본 조회에 노출될 수 있다는 점은 [읽기 전용 복제본](읽기_전용_복제본.md)에서 다룬다.
+
+지운 뒤에도 파일이 줄지 않는다.
+
+PostgreSQL은 DELETE가 행을 죽은 튜플로 표시할 뿐이고, 일반 VACUUM은 빈 공간을 재사용 가능하게 만들 뿐 파일을 OS에 돌려주지 않는다(맨 끝 페이지가 전부 비었을 때만 잘라낸다).
+
+InnoDB도 `.ibd` 파일이 그대로다. 공간을 실제로 돌려받으려면 `pg_repack`이나 `OPTIMIZE TABLE`, [gh-ost](gh_ost.md) 같은 테이블 재구성이 필요하다.
 
 ### 아카이브 테이블로 옮기는 경우의 함정
 
