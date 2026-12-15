@@ -3,13 +3,14 @@ title: 데이터 표현 전체 보기
 tags: []
 hide:
   - toc
+updated: 2026-12-15
 ---
 
 <!-- AUTO-SECTION-INDEX: tools/section_index.py 가 빌드마다 다시 만든다. 직접 고치지 말 것. -->
 
 # 데이터 표현 전체 보기
 
-문서 19개.
+문서 20개.
 
 ## Encoding
 
@@ -17,6 +18,7 @@ hide:
 - [Collation](Encoding/Collation.md)
 - [URL 인코딩 (Percent Encoding) 심화](Encoding/URL_Encoding.md)
 - [UTF-8 심화](Encoding/UTF-8.md)
+- [hex와 Base64의 차이](Encoding/Hex_vs_Base64.md)
 - [문자 인코딩 (Character Encoding)](Encoding/Character_Encoding.md)
 - [유니코드 (Unicode)](Encoding/Unicode.md)
 - [유니코드 정규화 (Unicode Normalization)](Encoding/Unicode_Normalization.md)
