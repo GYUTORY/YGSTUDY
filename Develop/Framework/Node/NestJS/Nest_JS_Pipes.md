@@ -1,14 +1,18 @@
 ---
 title: NestJS Pipes
 tags: [nodejs, backend]
-updated: 2026-10-19
+updated: 2026-12-16
 ---
 
 # NestJS Pipes
 
 Pipe는 컨트롤러 핸들러에 도달하기 직전에 인자를 가로채는 컴포넌트다. 입력값을 변환하거나(transform), 입력값이 조건을 만족하는지 검사한다(validate). 두 역할 모두 가능하지만 한 파이프 안에서 두 가지를 다 하지는 않는 게 깔끔하다. `ParseIntPipe`는 변환만 하고, `ValidationPipe`는 검증과 변환을 같이 한다.
 
-처음 보면 데코레이터 하나 더 붙이는 정도로 보이지만, 실제로 다루다 보면 헷갈리는 지점이 많다. "왜 `@Query('page', ParseIntPipe)`는 되는데 `@Body()`에 붙이면 안 도는 것처럼 보이지", "글로벌로 ValidationPipe를 등록해 두면 ParseIntPipe와 충돌하나", "ParseArrayPipe로 쿼리스트링 배열을 받았는데 `items=1`처럼 단일 값이 오면 왜 터지지" 같은 문제가 줄줄이 나온다. 대부분 파이프의 실행 시점과 적용 범위, 그리고 빌트인 파이프의 내부 동작을 모르고 쓰기 때문이다.
+처음 보면 데코레이터 하나 더 붙이는 정도로 보이지만, 실제로 다루다 보면 헷갈리는 지점이 많다.
+
+"왜 `@Query('page', ParseIntPipe)`는 되는데 `@Body()`에 붙이면 안 도는 것처럼 보이지", "글로벌로 ValidationPipe를 등록해 두면 ParseIntPipe와 충돌하나", "ParseArrayPipe로 쿼리스트링 배열을 받았는데 `items=1`처럼 단일 값이 오면 왜 터지지" 같은 문제가 줄줄이 나온다.
+
+대부분 파이프의 실행 시점과 적용 범위, 그리고 빌트인 파이프의 내부 동작을 모르고 쓰기 때문이다.
 
 이 문서는 ValidationPipe 단독 주제는 [Nest_JS_Validation_Pipe.md](Nest_JS_Validation_Pipe.md)에 분리해 두고, 그 외 일반 파이프 전반을 다룬다.
 
@@ -30,11 +34,21 @@ flowchart TD
     EF --> RES
 ```
 
-Pipe에서 갈라지는 예외 분기를 보면 된다. 예외가 나면 Handler는 호출되지 않고 Exception Filter가 응답을 만든다. 정상 경로에는 Filter가 끼지 않는다. 파이프는 Interceptor가 `next.handle()`을 부른 뒤에 도는 단계라서, 파이프 예외는 Interceptor를 건너뛰지 않고 그 `catchError`를 지난 다음 Filter로 간다. `ParseIntPipe`를 단 라우트에 `?n=abc`를 보내고 `tap`과 `catchError`가 둘 다 있는 Interceptor를 붙여 봤더니 `catchError`만 호출됐다. 이 문서에서 동작을 설명한 내용은 `@nestjs/common` 11.2.7을 Node 20에서 실행해 확인한 것이다. 10.4.22에서도 돌려 본 항목은 본문에 따로 적었고, 둘이 다른 곳은 버전을 밝혔다.
+Pipe에서 갈라지는 예외 분기를 보면 된다. 예외가 나면 Handler는 호출되지 않고 Exception Filter가 응답을 만든다.
+
+정상 경로에는 Filter가 끼지 않는다. 파이프는 Interceptor가 `next.handle()`을 부른 뒤에 도는 단계라서, 파이프 예외는 Interceptor를 건너뛰지 않고 그 `catchError`를 지난 다음 Filter로 간다.
+
+`ParseIntPipe`를 단 라우트에 `?n=abc`를 보내고 `tap`과 `catchError`가 둘 다 있는 Interceptor를 붙여 봤더니 `catchError`만 호출됐다.
+
+이 문서에서 동작을 설명한 내용은 `@nestjs/common` 11.2.7을 Node 20에서 실행해 확인했다. 10.4.22에서도 돌려 본 항목은 본문에 따로 적었고, 둘이 다른 곳은 버전을 밝혔다.
 
 순서가 중요하다. Guard가 통과시킨 요청만 파이프에 도달한다. 그래서 인증·인가는 Guard에서 끝내고, 파이프에서는 입력값의 형식과 유효성만 본다. 두 책임이 섞이면 디버깅이 어려워진다.
 
-또 하나 자주 헷갈리는 점이 있다. 파이프는 **핸들러의 인자 단위로 실행된다.** 컨트롤러 메서드에 인자가 세 개 있으면 각 인자에 대해 파이프가 별도로 돈다. `@Param('id', ParseIntPipe)`는 `id` 하나만 보고, 다른 인자는 손대지 않는다. 이 점이 미들웨어와 가장 큰 차이다. 미들웨어는 `req.body` 전체를 다루지만, 파이프는 `@Body()`로 꺼낸 값 하나, `@Param('id')`로 꺼낸 값 하나를 본다.
+또 하나 자주 헷갈리는 점이 있다. 파이프는 **핸들러의 인자 단위로 실행된다.**
+
+컨트롤러 메서드에 인자가 세 개 있으면 인자마다 파이프가 별도로 돈다. `@Param('id', ParseIntPipe)`는 `id` 하나만 보고, 다른 인자는 손대지 않는다.
+
+이 점이 미들웨어와 가장 큰 차이다. 미들웨어는 `req.body` 전체를 다루지만, 파이프는 `@Body()`로 꺼낸 값 하나, `@Param('id')`로 꺼낸 값 하나를 본다.
 
 이런 인자 단위 동작 때문에 파이프는 데코레이터의 두 번째 인자로 넘기는 패턴이 가장 흔하다.
 
@@ -73,9 +87,13 @@ findOne(@Param('id', ParseIntPipe) id: number) {
 }
 ```
 
-조심할 점이 있다. `ParseIntPipe`는 먼저 `/^-?\d+$/` 정규식과 `isFinite`로 형식을 확인하고, 통과한 값에만 `parseInt(value, 10)`을 적용한다. 그래서 `"30abc"`처럼 일부만 숫자인 문자열, `"1.5"`, `"1e3"`, 앞뒤에 공백이 붙은 `" 5"`, 빈 문자열 `""`이 모두 400이다. `"-3"`은 `-3`, `"007"`은 `7`이 된다. `0`도 통과한다. "0이 들어오면 거부하고 싶다"는 요구가 있으면 별도 검증을 추가해야 한다.
+조심할 점이 있다. `ParseIntPipe`는 먼저 `/^-?\d+$/` 정규식과 `isFinite`로 형식을 확인하고, 통과한 값에만 `parseInt(value, 10)`을 적용한다. 그래서 `"30abc"`처럼 일부만 숫자인 문자열, `"1.5"`, `"1e3"`, 앞뒤에 공백이 붙은 `" 5"`, 빈 문자열 `""`이 모두 400이다.
 
-정규식만 통과하면 자릿수는 보지 않는다. `"9007199254740993"`을 넣으면 에러 없이 `9007199254740992`가 핸들러로 들어간다. 번호가 `Number.MAX_SAFE_INTEGER`를 넘을 수 있는 ID(스노플레이크 ID 같은)를 `ParseIntPipe`로 받으면 마지막 자리가 조용히 바뀐다. 이런 ID는 문자열로 받고 `ParseIntPipe`를 쓰지 않는다. 11.2.7과 10.4.22에서 같은 결과를 확인했다.
+`"-3"`은 `-3`, `"007"`은 `7`이 된다. `0`도 통과한다. "0이 들어오면 거부하고 싶다"는 요구가 있으면 별도 검증을 추가해야 한다.
+
+정규식만 통과하면 자릿수는 보지 않는다. `"9007199254740993"`을 넣으면 에러 없이 `9007199254740992`가 핸들러로 들어간다.
+
+번호가 `Number.MAX_SAFE_INTEGER`를 넘을 수 있는 ID(스노플레이크 ID 같은)를 `ParseIntPipe`로 받으면 마지막 자리가 조용히 바뀐다. 이런 ID는 문자열로 받고 `ParseIntPipe`를 쓰지 않는다. 11.2.7과 10.4.22에서 같은 결과를 확인했다.
 
 ```mermaid
 flowchart TD
@@ -130,7 +148,9 @@ list(@Query('active', ParseBoolPipe) active: boolean) {
 }
 ```
 
-여기서 한 가지 함정이 있다. 소문자 `true`와 `false` 두 문자열(이미 boolean인 값 포함)만 통과한다. `?active=1`, `?active=0`, `?active=TRUE`, `?active=yes`, `?active=on`은 전부 400이다. `1`과 `0`도 받는다고 알고 있는 경우가 많은데, 11.2.7과 10.4.22에서 `"1"`을 넣어 보면 `Validation failed (boolean string is expected)`가 나온다. 폼에서 체크박스를 받는다면 컨트롤러 직전에 어댑터를 두거나, 커스텀 파이프를 만든다.
+여기서 한 가지 함정이 있다. 소문자 `true`와 `false` 두 문자열(이미 boolean인 값 포함)만 통과한다. `?active=1`, `?active=0`, `?active=TRUE`, `?active=yes`, `?active=on`은 전부 400이다.
+
+`1`과 `0`도 받는다고 알고 있는 경우가 많은데, 11.2.7과 10.4.22에서 `"1"`을 넣어 보면 `Validation failed (boolean string is expected)`가 나온다. 폼에서 체크박스를 받는다면 컨트롤러 직전에 어댑터를 두거나, 커스텀 파이프를 만든다.
 
 ### ParseArrayPipe
 
@@ -154,9 +174,15 @@ findByIds(
 new ParseArrayPipe({ items: Number, separator: ',', optional: true })
 ```
 
-이 설정에서 `/ids`는 핸들러에 `undefined`가 들어가고, `/ids?ids=`는 `[0] item must be a number`로 400이다. `items`를 주지 않은 `ParseArrayPipe`는 `?ids=`에서 `Validation failed (parsable array expected)`로 400이 난다. 빈 값을 빈 배열로 받으려면 앞에 빈 문자열을 `undefined`로 바꿔 주는 어댑터 파이프를 둬야 한다.
+이 설정에서 `/ids`는 핸들러에 `undefined`가 들어가고, `/ids?ids=`는 `[0] item must be a number`로 400이다.
 
-둘째, **단일 값 대 배열 값의 형태 차이.** 클라이언트가 `?ids=1`만 보내면 ParseArrayPipe는 `[1]`로 잘 만든다. 그런데 `?ids=1&ids=2`처럼 같은 키를 반복하는 패턴으로 보내면 Express의 쿼리 파서가 이미 `["1", "2"]` 배열로 만든 뒤 파이프에 넘어간다. ParseArrayPipe가 둘 다 처리하긴 하지만, 클라이언트 쪽에서 두 스타일이 섞이면 디버깅이 어려워진다. API 스펙에서 한쪽으로 통일하는 게 낫다.
+`items`를 주지 않은 `ParseArrayPipe`는 `?ids=`에서 `Validation failed (parsable array expected)`로 400이 난다. 빈 값을 빈 배열로 받으려면 앞에 빈 문자열을 `undefined`로 바꿔 주는 어댑터 파이프를 둬야 한다.
+
+둘째, **단일 값 대 배열 값의 형태 차이.** 클라이언트가 `?ids=1`만 보내면 ParseArrayPipe는 `[1]`로 잘 만든다.
+
+그런데 `?ids=1&ids=2`처럼 같은 키를 반복하는 패턴으로 보내면 Express의 쿼리 파서가 이미 `["1", "2"]` 배열로 만든 뒤 파이프에 넘어간다.
+
+ParseArrayPipe가 둘 다 처리하긴 하지만, 클라이언트 쪽에서 두 스타일이 섞이면 디버깅이 어려워진다. API 스펙에서 한쪽으로 통일하는 게 낫다.
 
 셋째, **items 옵션으로 변환만 일어나지 검증은 강하지 않다.** `items: Number`로 줘도 내부적으로 각 요소를 `Number()`로 바꾸는 정도다. 음수, 범위 제한 같은 건 따로 안 본다. 검증이 더 필요하면 DTO 안에 배열을 넣고 `@ArrayMinSize()`, `@IsInt({ each: true })` 같은 데코레이터를 쓰는 ValidationPipe 쪽이 낫다.
 
@@ -187,7 +213,11 @@ new ParseArrayPipe({ items: Number, separator: ',', optional: true })
 
 끝에 붙은 구분자는 빈 요소를 만든다. 클라이언트가 배열을 `ids.join(',') + ','` 식으로 만들어 보내면 `1,2,`가 되고, 마지막 빈 문자열이 숫자가 아니라서 400이다.
 
-쿼리에 같은 키가 반복돼서(`?ids=1&ids=2`) Express가 이미 배열로 넘기면 `separator`는 적용되지 않는다. 요소를 다시 자르지 않아서 `["1;2", "3"]`은 첫 요소에서 막힌다. `separator: ';'`로 설정한 라우트에서 `?ids=1;2;3`은 `[1, 2, 3]`, `?ids=1&ids=2`도 `[1, 2]`로 둘 다 받지만, 두 방식을 섞은 `?ids=1;2&ids=3`은 400이다. 앞의 두 가지는 Express 어댑터에 실제 요청을 보내 확인했고, 섞은 경우는 Express가 만들어 주는 `["1;2", "3"]` 배열을 파이프에 직접 넣어 확인했다.
+쿼리에 같은 키가 반복돼서(`?ids=1&ids=2`) Express가 이미 배열로 넘기면 `separator`는 적용되지 않는다. 요소를 다시 자르지 않아서 `["1;2", "3"]`은 첫 요소에서 막힌다.
+
+`separator: ';'`로 설정한 라우트에서 `?ids=1;2;3`은 `[1, 2, 3]`, `?ids=1&ids=2`도 `[1, 2]`로 둘 다 받지만, 두 방식을 섞은 `?ids=1;2&ids=3`은 400이다.
+
+앞의 두 가지는 Express 어댑터에 실제 요청을 보내 확인했고, 섞은 경우는 Express가 만들어 주는 `["1;2", "3"]` 배열을 파이프에 직접 넣어 확인했다.
 
 ```mermaid
 flowchart TD
@@ -245,7 +275,13 @@ list(@Query('role', new ParseEnumPipe(UserRole)) role: UserRole) {
 
 ### ParseDatePipe
 
-문자열을 `Date` 객체로 바꾼다. 날짜 범위 조회에서 `from`, `to`를 받을 때 쓴다. `@nestjs/common` 루트에서 import 할 수 있는 건 11.0.0부터다. 10.x에서는 `import { ParseDatePipe } from '@nestjs/common'`이 TS2724(`has no exported member named 'ParseDatePipe'`)로 컴파일되지 않는다. npm 패키지를 받아 보면 10.4.6까지는 `parse-date.pipe.js` 파일 자체가 없고, 10.4.10부터 22까지는 파일은 있지만 `pipes/index.js`에서 export 하지 않는다. "Nest 10 이상이면 된다"고 알고 있으면 10.x 프로젝트에서 바로 막힌다. 10.x에서 필요하면 직접 만든 파이프를 쓰는 쪽이 낫다.
+문자열을 `Date` 객체로 바꾼다. 날짜 범위 조회에서 `from`, `to`를 받을 때 쓴다.
+
+`@nestjs/common` 루트에서 import 할 수 있는 건 11.0.0부터다. 10.x에서는 `import { ParseDatePipe } from '@nestjs/common'`이 TS2724(`has no exported member named 'ParseDatePipe'`)로 컴파일되지 않는다.
+
+npm 패키지를 받아 보면 10.4.6까지는 `parse-date.pipe.js` 파일 자체가 없고, 10.4.10부터 22까지는 파일은 있지만 `pipes/index.js`에서 export 하지 않는다.
+
+"Nest 10 이상이면 된다"고 알고 있으면 10.x 프로젝트에서 바로 막힌다. 10.x에서 필요하면 직접 만든 파이프를 쓰는 쪽이 낫다.
 
 ```typescript
 @Get('report')
@@ -257,7 +293,9 @@ report(
 }
 ```
 
-내부는 `new Date(value)`가 전부다. 값이 falsy면 `Validation failed (no Date provided)`, 결과가 `Invalid Date`면 `Validation failed (invalid date format)`로 400을 던진다. 옵션은 `optional`, `default`, `errorHttpStatusCode`, `exceptionFactory` 네 개다. 11.2.7에서 확인한 입력별 결과는 이렇다.
+내부는 `new Date(value)`가 전부다. 값이 falsy면 `Validation failed (no Date provided)`, 결과가 `Invalid Date`면 `Validation failed (invalid date format)`로 400을 던진다.
+
+옵션은 `optional`, `default`, `errorHttpStatusCode`, `exceptionFactory` 네 개다. 11.2.7에서 확인한 입력별 결과는 이렇다.
 
 | 입력 | 결과 |
 |---|---|
@@ -288,11 +326,21 @@ flowchart TD
 
 분기에서 마지막 셋이 같은 `Date`를 만드는데 해석 기준이 다르다. 서버 타임존에 기대는 쪽이 맨 아래 갈래다.
 
-타임존이 가장 위험하다. 날짜만 있는 `"2024-03-15"`는 서버 타임존과 상관없이 UTC 자정이지만, 시각이 있고 오프셋이 없는 `"2024-03-15T10:00:00"`은 서버 타임존으로 해석한다. 같은 요청이 `TZ=UTC`에서는 `10:00:00.000Z`, `TZ=Asia/Seoul`에서는 `01:00:00.000Z`, `TZ=America/New_York`에서는 `14:00:00.000Z`가 된다. 개발 PC는 KST, 운영 컨테이너는 UTC인 환경에서 9시간 어긋나는 버그가 이렇게 나온다. 이 파이프에는 오프셋 없는 입력을 UTC로 강제하는 옵션이 없다. 클라이언트가 `Z`나 `+09:00`을 붙여 보내게 계약을 정해야 한다.
+타임존이 가장 위험하다. 날짜만 있는 `"2024-03-15"`는 서버 타임존과 상관없이 UTC 자정이지만, 시각이 있고 오프셋이 없는 `"2024-03-15T10:00:00"`은 서버 타임존으로 해석한다.
 
-`"2024-02-30"`이 에러 없이 3월 1일이 되는 것은 Node 20(V8)의 `Date` 파싱 동작이다. 존재하지 않는 날짜를 거르고 싶으면 파이프 뒤에 한 단계를 더 둬서 원본 문자열과 `toISOString().slice(0, 10)`을 비교해야 한다. 숫자 타임스탬프를 받을 때도 주의한다. 쿼리스트링의 값은 문자열이라 `?ts=1710460800000`은 400이다. `number` 타입일 때만 변환되므로 쿼리에서 타임스탬프를 받으려면 `ParseIntPipe`를 먼저 붙여야 한다.
+같은 요청이 `TZ=UTC`에서는 `10:00:00.000Z`, `TZ=Asia/Seoul`에서는 `01:00:00.000Z`, `TZ=America/New_York`에서는 `14:00:00.000Z`가 된다. 개발 PC는 KST, 운영 컨테이너는 UTC인 환경에서 9시간 어긋나는 버그가 이렇게 나온다.
 
-`optional: true`는 값이 `undefined`나 `null`일 때만 동작한다. `?to=`처럼 빈 문자열이 오면 `optional`이 있어도 `no Date provided`로 400이다. `default`는 `optional: true`와 같이 줘야 쓰이고, 값이 없을 때 `default()`의 반환값이 핸들러로 간다(`/report?from=2024-03-15`에서 `to`가 `default`의 날짜로 채워지는 것을 확인했다). 에러 상태 코드를 바꾸는 `errorHttpStatusCode: 422`도 동작한다.
+이 파이프에는 오프셋 없는 입력을 UTC로 강제하는 옵션이 없다. 클라이언트가 `Z`나 `+09:00`을 붙여 보내게 계약을 정해야 한다.
+
+`"2024-02-30"`이 에러 없이 3월 1일이 되는 것은 Node 20(V8)의 `Date` 파싱 동작이다. 존재하지 않는 날짜를 거르고 싶으면 파이프 뒤에 한 단계를 더 둬서 원본 문자열과 `toISOString().slice(0, 10)`을 비교해야 한다.
+
+숫자 타임스탬프를 받을 때도 주의한다. 쿼리스트링의 값은 문자열이라 `?ts=1710460800000`은 400이다.
+
+`number` 타입일 때만 변환되므로 쿼리에서 타임스탬프를 받으려면 `ParseIntPipe`를 먼저 붙여야 한다.
+
+`optional: true`는 값이 `undefined`나 `null`일 때만 동작한다. `?to=`처럼 빈 문자열이 오면 `optional`이 있어도 `no Date provided`로 400이다.
+
+`default`는 `optional: true`와 같이 줘야 쓰이고, 값이 없을 때 `default()`의 반환값이 핸들러로 간다(`/report?from=2024-03-15`에서 `to`가 `default`의 날짜로 채워지는 것을 확인했다). 에러 상태 코드를 바꾸는 `errorHttpStatusCode: 422`도 동작한다.
 
 ### DefaultValuePipe
 
@@ -348,7 +396,13 @@ upload(
 
 내부적으로 `MaxFileSizeValidator`, `FileTypeValidator` 같은 검증기를 등록하는 구조다. 변환은 하지 않고 검증만 한다.
 
-실무에서 자주 부딪히는 문제는 `FileTypeValidator`의 동작이다. 버전에 따라 검사 대상이 다르다. 10.4.15까지는 클라이언트가 보낸 `mimetype`을 정규식에 대 보는 방식이라 헤더를 위조하면 통과했다. 10.4.16부터는 기본이 파일 내용의 매직 넘버 검사다. `file-type` 패키지로 `file.buffer`를 읽어 판별하고, 이 패키지는 `@nestjs/common`의 의존성으로 같이 설치된다. 10.4.22와 11.2.7에서 PNG 바이트를 `text/plain`으로 올리면 통과하고(내용으로 판단), 텍스트를 `image/png`로 올리면 `Validation failed (current file type is image/png, expected type is ...)`로 막혔다. 구버전 문서나 블로그의 "헤더 기반이라 위조에 뚫린다"는 설명은 10.4.15 이하에만 해당한다.
+실무에서 자주 부딪히는 문제는 `FileTypeValidator`의 동작이다. 버전에 따라 검사 대상이 다르다.
+
+10.4.15까지는 클라이언트가 보낸 `mimetype`을 정규식에 대 보는 방식이라 헤더를 위조하면 통과했다. 10.4.16부터는 기본이 파일 내용의 매직 넘버 검사다.
+
+`file-type` 패키지로 `file.buffer`를 읽어 판별하고, 이 패키지는 `@nestjs/common`의 의존성으로 같이 설치된다.
+
+10.4.22와 11.2.7에서 PNG 바이트를 `text/plain`으로 올리면 통과하고(내용으로 판단), 텍스트를 `image/png`로 올리면 `Validation failed (current file type is image/png, expected type is ...)`로 막혔다. 구버전 문서나 블로그의 "헤더 기반이라 위조에 뚫린다"는 설명은 10.4.15 이하에만 해당한다.
 
 ```mermaid
 flowchart TD
@@ -365,7 +419,13 @@ flowchart TD
 
 여기서 걸리는 지점이 두 군데 있다.
 
-`file.buffer`가 있어야 매직 넘버를 읽는다. Multer를 `diskStorage`로 설정하면 `buffer`가 없어서 PNG 정상 파일도 거부된다. 11.2.7은 `file buffer is not available; file type validation could not be performed` 메시지를 주지만, 10.4.22는 `current file type is image/png, expected type is /image\/png/`라고 해서 타입이 일치하는데 불일치라고 말하는 꼴이 된다. 디스크 저장을 쓰면서 `FileTypeValidator`를 붙이면 이 에러를 만난다. 11.2.7에는 `fallbackToMimetype: true` 옵션이 있고(11.0.0 소스에는 없다), 이 옵션을 주면 `buffer`가 없을 때 `mimetype` 헤더로 되돌아간다. 디스크 저장에서 이 옵션을 켠 상태로 텍스트 파일을 `image/png`로 올렸더니 201로 통과했다. 헤더 기반 검사로 돌아간다는 뜻이라 보안 목적이면 `memoryStorage`로 검사한 뒤 저장하는 쪽이 맞다.
+`file.buffer`가 있어야 매직 넘버를 읽는다. Multer를 `diskStorage`로 설정하면 `buffer`가 없어서 PNG 정상 파일도 거부된다.
+
+11.2.7은 `file buffer is not available; file type validation could not be performed` 메시지를 주지만, 10.4.22는 `current file type is image/png, expected type is /image\/png/`라고 해서 타입이 일치하는데 불일치라고 말하는 꼴이 된다.
+
+디스크 저장을 쓰면서 `FileTypeValidator`를 붙이면 이 에러를 만난다. 11.2.7에는 `fallbackToMimetype: true` 옵션이 있고(11.0.0 소스에는 없다), 이 옵션을 주면 `buffer`가 없을 때 `mimetype` 헤더로 되돌아간다.
+
+디스크 저장에서 이 옵션을 켠 상태로 텍스트 파일을 `image/png`로 올렸더니 201로 통과했다. 헤더 기반 검사로 돌아간다는 뜻이라 보안 목적이면 `memoryStorage`로 검사한 뒤 저장하는 쪽이 맞다.
 
 `skipMagicNumbersValidation: true`를 주면 헤더 기반으로 돌아간다. 10.4.22와 11.2.7에서 텍스트를 `image/png`로 올렸을 때 통과했다.
 
@@ -382,7 +442,9 @@ FileInterceptor('file', {
 
 ### ParseFilePipeBuilder
 
-`new ParseFilePipe({ validators: [...] })` 대신 메서드 체이닝으로 같은 파이프를 만드는 빌더다. `addMaxSizeValidator`, `addFileTypeValidator`, 직접 만든 검증기를 넣는 `addValidator`가 있고, 마지막에 `build()`를 부른다. `build()`의 인자로 `ParseFilePipe` 옵션(`errorHttpStatusCode`, `fileIsRequired`, `exceptionFactory`)을 넘긴다.
+`new ParseFilePipe({ validators: [...] })` 대신 메서드 체이닝으로 같은 파이프를 만드는 빌더다.
+
+`addMaxSizeValidator`, `addFileTypeValidator`, 직접 만든 검증기를 넣는 `addValidator`가 있고, 마지막에 `build()`를 부른다. `build()`의 인자로 `ParseFilePipe` 옵션(`errorHttpStatusCode`, `fileIsRequired`, `exceptionFactory`)을 넘긴다.
 
 ```typescript
 @Post('avatar')
@@ -422,7 +484,11 @@ const first = builder.build();   // 검증기 1개
 const second = builder.build();  // 검증기 0개
 ```
 
-`first`의 `validators.length`는 1, `second`는 0이었다. 검증기가 없는 `ParseFilePipe`는 에러 없이 만들어지고, 100바이트 파일을 10바이트 제한 라우트의 `second`에 올렸을 때 201로 통과했다(`first`는 400). 파일 누락은 `fileIsRequired` 기본값 때문에 여전히 400이다. 공통 파이프를 재사용하려고 상수에 빌더를 두고 라우트마다 `build()`를 호출하면, 첫 라우트만 검증되고 나머지는 검증 없이 통과하는 코드가 된다. 파이프는 `build()` 결과를 상수에 담아 쓰거나, 라우트마다 빌더를 새로 만든다.
+`first`의 `validators.length`는 1, `second`는 0이었다. 검증기가 없는 `ParseFilePipe`는 에러 없이 만들어지고, 100바이트 파일을 10바이트 제한 라우트의 `second`에 올렸을 때 201로 통과했다(`first`는 400).
+
+파일 누락은 `fileIsRequired` 기본값 때문에 여전히 400이다.
+
+공통 파이프를 재사용하려고 상수에 빌더를 두고 라우트마다 `build()`를 호출하면, 첫 라우트만 검증되고 나머지는 검증 없이 통과하는 코드가 된다. 파이프는 `build()` 결과를 상수에 담아 쓰거나, 라우트마다 빌더를 새로 만든다.
 
 
 ## 변환 파이프 — transform이라는 단어의 두 가지 뜻
@@ -541,7 +607,7 @@ export class PhoneNumberPipe implements PipeTransform<string, string> {
 }
 ```
 
-이 파이프는 검증과 함께 하이픈 제거라는 정규화도 같이 한다. "검증만 한다"고 했지만 형식이 다양한 입력을 한 가지 형태로 모으는 정도는 같이 처리해야 핸들러에서 다시 손볼 일이 없다. 검증과 정규화가 완전히 다른 책임이라면 두 파이프로 나누고 체인으로 붙인다.
+이 파이프는 검증과 함께 하이픈 제거라는 정규화도 같이 한다. "검증만 한다"고 했지만 형식이 제각각인 입력을 한 가지 형태로 모으는 정도는 같이 처리해야 핸들러에서 다시 손볼 일이 없다. 검증과 정규화가 완전히 다른 책임이라면 두 파이프로 나누고 체인으로 붙인다.
 
 파이프 인스턴스에 설정값을 주입받고 싶으면 옵션을 받는 팩토리 패턴이 자연스럽다.
 
@@ -641,7 +707,9 @@ export class DtoBindingPipe implements PipeTransform {
 }
 ```
 
-핸들러 인자의 metatype이 `CreateUserDto`면 그 클래스의 인스턴스로 변환하고, `Number`면 손대지 않는다. `type` 값을 보고 쿼리·파라미터일 때만 implicit conversion을 켜는 부분이 핵심이다. 쿼리스트링은 모든 값이 문자열로 오기 때문에 `enableImplicitConversion`이 없으면 DTO의 `@IsInt`가 전부 실패한다. 반대로 `@Body()`로 오는 JSON은 이미 타입이 살아 있어서 implicit conversion이 오히려 의도치 않은 변환을 만든다.
+핸들러 인자의 metatype이 `CreateUserDto`면 그 클래스의 인스턴스로 변환하고, `Number`면 손대지 않는다. `type` 값을 보고 쿼리·파라미터일 때만 implicit conversion을 켜는 부분이 핵심이다.
+
+쿼리스트링은 모든 값이 문자열로 오기 때문에 `enableImplicitConversion`이 없으면 DTO의 `@IsInt`가 전부 실패한다. 반대로 `@Body()`로 오는 JSON은 이미 타입이 살아 있어서 implicit conversion이 오히려 의도치 않은 변환을 만든다.
 
 이 패턴은 ValidationPipe의 동작 원리를 이해할 때 한 번 손으로 짜보면 큰 도움이 된다. 실서비스에서는 빌트인 ValidationPipe를 그대로 쓰는 게 안전하다.
 
@@ -779,7 +847,9 @@ findOne(@Param('id', ParseIntPipe) id: number) {
 - 앞 파이프의 반환값이 뒤 파이프의 입력이 된다.
 - 중간에 예외가 나면 뒤 파이프는 실행되지 않는다.
 
-여러 레벨(글로벌, 컨트롤러, 메서드, 파라미터)에 파이프가 등록돼 있으면 등록된 모든 파이프가 다 실행된다. 우선순위가 아니라 누적이다. 순서는 글로벌 → 컨트롤러 → 메서드 → 파라미터다. 그래서 글로벌 ValidationPipe와 파라미터의 ParseIntPipe가 같이 있으면 둘 다 돈다. 다만 ValidationPipe는 `metatype`이 primitive(`Number`, `String` 같은) 거나 없으면 변환·검증을 건너뛰기 때문에 `@Param('id') id: number`에서는 ValidationPipe가 사실상 통과만 시킨다.
+여러 레벨(글로벌, 컨트롤러, 메서드, 파라미터)에 파이프가 등록돼 있으면 등록된 모든 파이프가 다 실행된다. 우선순위가 아니라 누적이다. 순서는 글로벌 → 컨트롤러 → 메서드 → 파라미터다.
+
+그래서 글로벌 ValidationPipe와 파라미터의 ParseIntPipe가 같이 있으면 둘 다 돈다. 다만 ValidationPipe는 `metatype`이 primitive(`Number`, `String` 같은) 거나 없으면 변환·검증을 건너뛰기 때문에 `@Param('id') id: number`에서는 ValidationPipe가 사실상 통과만 시킨다.
 
 인자가 여러 개일 때의 흐름은 글로만 쓰면 헷갈린다. 아래 도식은 글로벌 `G`, 컨트롤러 `C`, 메서드 `M`을 등록하고 `@Param('id', P1, P2)`와 `@Query('q', Pq)` 두 인자를 받는 핸들러를 가정했다. 인자마다 따로 체인을 돌고, 각 체인 안에서는 앞 파이프의 반환값이 다음 파이프의 입력이 되는 부분을 보면 된다.
 
@@ -818,11 +888,19 @@ sequenceDiagram
 
 이 도식을 실제 앱으로 확인한 결과다. 각 파이프가 받은 값에 자기 이름을 붙여 반환하게 만들고 `/x/5?q=7`을 호출했더니 핸들러 인자가 `id = "5>G>C>M>P1>P2"`, `q = "7>G>C>M>Pq"`였다. 레벨 순서와 같은 인자 안의 체인 순서가 그대로 나온다.
 
-인자끼리의 순서는 보장되지 않는다. 같은 호출의 로그에서 `q`의 `G`가 `id`의 `G`보다 먼저 시작됐고, 선언 순서(`id`, `q`)의 역순이었다. 레벨마다 `q`와 `id`가 번갈아 도는 식으로 섞여 있었다. 라우터가 `Promise.all(paramsOptions.map(...))`로 인자들의 파이프 체인을 한꺼번에 시작하기 때문에(`router-execution-context.js`의 `createPipesFn`), 동기 파이프만 있으면 마이크로태스크 단위로 교차한다. 인자 A의 파이프가 인자 B의 파이프보다 먼저 돈다는 가정으로 코드를 짜면 안 된다. 한 파이프가 다른 인자에 대한 상태를 들고 있게 만들거나, `id`를 검증한 결과를 `q` 파이프가 읽도록 만드는 구조가 이 가정에 걸린다.
+인자끼리의 순서는 보장되지 않는다. 같은 호출의 로그에서 `q`의 `G`가 `id`의 `G`보다 먼저 시작됐고, 선언 순서(`id`, `q`)의 역순이었다. 레벨마다 `q`와 `id`가 번갈아 도는 식으로 섞여 있었다.
 
-비동기 파이프가 섞이면 한 인자가 실패해도 다른 인자의 파이프는 이미 시작된 상태다. 쿼리 `a`에 30ms 뒤 예외를 던지는 파이프를, 쿼리 `b`에 60ms가 걸리는 파이프를 달고 호출했을 때 로그는 `Pfail:THROW` 다음에 `Pslow:end`가 찍혔다. `b`의 파이프는 취소되지 않고 끝까지 돌았지만 핸들러는 호출되지 않았고 응답은 400이었다. 파이프 안에서 DB 쓰기 같은 부수 효과를 만들면, 다른 인자가 실패한 요청에서도 그 부수 효과는 남는다.
+라우터가 `Promise.all(paramsOptions.map(...))`로 인자들의 파이프 체인을 한꺼번에 시작하기 때문에(`router-execution-context.js`의 `createPipesFn`), 동기 파이프만 있으면 마이크로태스크 단위로 교차한다.
 
-여기서 흔한 오해가 있다. "글로벌 ValidationPipe가 있으면 ParseIntPipe가 필요 없는 거 아닌가?" 아니다. ValidationPipe는 DTO 클래스가 metatype일 때만 검증·변환을 한다. `@Param('id') id: number`처럼 primitive 타입이면 ValidationPipe는 손대지 않는다. 그래서 라우트 파라미터를 숫자로 받으려면 여전히 ParseIntPipe가 필요하다.
+인자 A의 파이프가 인자 B의 파이프보다 먼저 돈다는 가정으로 코드를 짜면 안 된다. 한 파이프가 다른 인자에 대한 상태를 들고 있게 만들거나, `id`를 검증한 결과를 `q` 파이프가 읽도록 만드는 구조가 이 가정에 걸린다.
+
+비동기 파이프가 섞이면 한 인자가 실패해도 다른 인자의 파이프는 이미 시작된 상태다. 쿼리 `a`에 30ms 뒤 예외를 던지는 파이프를, 쿼리 `b`에 60ms가 걸리는 파이프를 달고 호출했을 때 로그는 `Pfail:THROW` 다음에 `Pslow:end`가 찍혔다.
+
+`b`의 파이프는 취소되지 않고 끝까지 돌았지만 핸들러는 호출되지 않았고 응답은 400이었다. 파이프 안에서 DB 쓰기 같은 부수 효과를 만들면, 다른 인자가 실패한 요청에서도 그 부수 효과는 남는다.
+
+여기서 흔한 오해가 있다. "글로벌 ValidationPipe가 있으면 ParseIntPipe가 필요 없는 거 아닌가?" 아니다.
+
+ValidationPipe는 DTO 클래스가 metatype일 때만 검증·변환을 한다. `@Param('id') id: number`처럼 primitive 타입이면 ValidationPipe는 손대지 않는다. 그래서 라우트 파라미터를 숫자로 받으려면 여전히 ParseIntPipe가 필요하다.
 
 
 ## ValidationPipe와의 차이
@@ -849,7 +927,11 @@ flowchart LR
 
 단일 값은 아래쪽 갈래, 객체는 위쪽 갈래로 간다. `@Param('id') id: number`에 `ParseIntPipe`를 따로 붙여야 하는 이유가 이 분기다.
 
-쿼리스트링도 필드가 많으면 DTO로 묶는 게 낫다. `@Query('page', ParseIntPipe) page, @Query('limit', ParseIntPipe) limit, @Query('sort') sort, ...` 식으로 인자가 많아지면 시그니처가 더러워진다. `PaginationQueryDto`를 만들고 `@Query() query: PaginationQueryDto`로 받는 패턴이 깔끔하다. 단, 쿼리스트링은 모든 값이 문자열로 들어오기 때문에 ValidationPipe의 `transform: true`와 `enableImplicitConversion: true`가 필요하다. 이 부분은 [Nest_JS_Validation_Pipe.md](Nest_JS_Validation_Pipe.md)에 자세히 다뤄 두었다.
+쿼리스트링도 필드가 많으면 DTO로 묶는 게 낫다. `@Query('page', ParseIntPipe) page, @Query('limit', ParseIntPipe) limit, @Query('sort') sort, ...` 식으로 인자가 많아지면 시그니처가 더러워진다.
+
+`PaginationQueryDto`를 만들고 `@Query() query: PaginationQueryDto`로 받는 패턴이 깔끔하다. 단, 쿼리스트링은 모든 값이 문자열로 들어오기 때문에 ValidationPipe의 `transform: true`와 `enableImplicitConversion: true`가 필요하다.
+
+이 부분은 [Nest_JS_Validation_Pipe.md](Nest_JS_Validation_Pipe.md)에 자세히 다뤄 두었다.
 
 
 ## 파이프와 DTO 결합 패턴
@@ -966,7 +1048,9 @@ create(
 }
 ```
 
-`@Body()`에 파이프를 직접 넣으면, 글로벌 ValidationPipe가 돈 뒤 추가로 이 파이프가 돈다. 입력값 전체에 도메인 규칙을 더 얹는 패턴에 쓰인다. 다만 글로벌 ValidationPipe가 이미 객체를 DTO 인스턴스로 변환한 뒤이기 때문에, 추가 파이프가 받는 값은 plain object가 아니라 DTO 인스턴스다. 이 점이 잘못 알려져서 plain object를 가정하고 작성한 파이프가 의도와 다르게 도는 일이 있다.
+`@Body()`에 파이프를 직접 넣으면, 글로벌 ValidationPipe가 돈 뒤 추가로 이 파이프가 돈다. 입력값 전체에 도메인 규칙을 더 얹는 패턴에 쓰인다.
+
+다만 글로벌 ValidationPipe가 이미 객체를 DTO 인스턴스로 변환한 뒤이기 때문에, 추가 파이프가 받는 값은 plain object가 아니라 DTO 인스턴스다. 이 점이 잘못 알려져서 plain object를 가정하고 작성한 파이프가 의도와 다르게 도는 일이 있다.
 
 ```mermaid
 flowchart LR
@@ -1027,7 +1111,9 @@ findOne(@Param('id') id: number) {
 
 ### 파이프 안의 에러가 ExceptionFilter에서 잡히지 않는 것처럼 보인다
 
-파이프 안에서 던지는 예외는 정상적으로 ExceptionFilter로 전파된다. 잡히지 않는 것처럼 보이는 경우는 보통 두 가지다. 첫째, 파이프 안에서 비동기 함수의 reject를 await 없이 흘려보냈을 때. 둘째, 글로벌 ExceptionFilter가 컨트롤러 단위 필터에 가려졌을 때. ExceptionFilter는 [Nest_JS_Exception_Filters.md](Nest_JS_Exception_Filters.md)에 별도로 다룬다.
+파이프 안에서 던지는 예외는 정상적으로 ExceptionFilter로 전파된다. 잡히지 않는 것처럼 보이는 경우는 보통 두 가지다. 첫째, 파이프 안에서 비동기 함수의 reject를 await 없이 흘려보냈을 때. 둘째, 글로벌 ExceptionFilter가 컨트롤러 단위 필터에 가려졌을 때.
+
+ExceptionFilter는 [Nest_JS_Exception_Filters.md](Nest_JS_Exception_Filters.md)에 별도로 다룬다.
 
 ### ParseArrayPipe로 받은 배열의 검증이 약하다
 
@@ -1072,7 +1158,9 @@ export class DebugPipe implements PipeTransform {
 
 이 파이프를 의심되는 인자에 붙이면 어떤 값이 들어오는지, metatype은 무엇인지 바로 확인할 수 있다. 글로벌 파이프와 메서드 파이프가 모두 적용된 상태에서 순서가 헷갈리면, 각 단계에 다른 라벨의 DebugPipe를 두고 출력 순서를 보면 흐름이 명확해진다.
 
-또 한 가지, ValidationPipe가 던진 에러 메시지가 단편적으로 보일 때는 `disableErrorMessages: false`(기본값)를 유지하고, 응답 본문에 실제로 어떤 메시지 배열이 담겼는지 확인한다. 운영 환경에서 메시지를 숨기려고 `disableErrorMessages: true`로 켜두면 디버깅 단계에서 원인 추적이 어려워진다. 개발 환경과 운영 환경의 설정을 분리해 두는 게 안전하다.
+또 한 가지, ValidationPipe가 던진 에러 메시지가 단편적으로 보일 때는 `disableErrorMessages: false`(기본값)를 유지하고, 응답 본문에 실제로 어떤 메시지 배열이 담겼는지 확인한다.
+
+운영 환경에서 메시지를 숨기려고 `disableErrorMessages: true`로 켜두면 디버깅 단계에서 원인 추적이 어려워진다. 개발 환경과 운영 환경의 설정을 분리해 두는 게 안전하다.
 
 
 ## 참고
