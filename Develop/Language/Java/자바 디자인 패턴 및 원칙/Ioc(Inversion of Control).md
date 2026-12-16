@@ -1,13 +1,17 @@
 ---
 title: Java - IoC (Inversion of Control, 제어의 역전)
 tags: [language, java, design-patterns, spring]
-updated: 2026-05-02
+updated: 2026-12-16
 ---
 
 # Java - IoC (Inversion of Control, 제어의 역전)
 ## 제어의 역전이 실제로 뒤집는 것
 
-IoC(Inversion of Control)는 한 단어로는 잘 와닿지 않는 개념이다. "제어가 뒤집힌다"고 하면 추상적이지만, 실제로 IoC가 다루는 건 세 가지 책임의 이전이다. 객체를 누가 만드는가, 객체의 생명주기를 누가 관리하는가, 의존하는 다른 객체를 누가 찾아 주는가. 평범한 자바 코드에서는 이 셋이 모두 객체 자신 또는 그것을 호출하는 코드의 책임이다. IoC를 적용하면 이 책임이 외부의 어떤 주체(보통은 컨테이너)로 옮겨 간다.
+IoC(Inversion of Control)는 한 단어로는 잘 와닿지 않는 개념이다. "제어가 뒤집힌다"고 하면 추상적이지만, 실제로 IoC가 다루는 건 세 가지 책임의 이전이다.
+
+객체를 누가 만드는가, 객체의 생명주기를 누가 관리하는가, 의존하는 다른 객체를 누가 찾아 주는가. 평범한 자바 코드에서는 이 셋이 모두 객체 자신 또는 그것을 호출하는 코드의 책임이다.
+
+IoC를 적용하면 이 책임이 외부의 어떤 주체(보통은 컨테이너)로 옮겨 간다.
 
 가장 단순한 예로 비교해 보면 이렇다.
 
@@ -39,7 +43,9 @@ public class OrderService {
 
 OrderService는 더 이상 누가 자기에게 무엇을 줄지 모른다. 결정권이 외부로 넘어갔다. 이 외부 주체가 "객체 그래프 조립"이라는 일을 책임지는 IoC 컨테이너다.
 
-흔히 IoC를 DI와 동의어처럼 쓰지만 정확히는 그렇지 않다. IoC는 큰 우산이고 DI는 그 안에 들어가는 한 가지 기법이다. 콜백을 등록해 두고 프레임워크가 호출해 주는 구조도 IoC고, 톰캣의 서블릿 컨테이너가 서블릿 인스턴스 생명주기를 관리하는 것도 IoC고, 스레드풀이 작업 객체를 받아서 실행하는 것도 IoC다. DI는 이 모든 IoC 중에서 "의존 객체를 어떻게 받을 것인가" 한 측면만을 다룬다.
+흔히 IoC를 DI와 동의어처럼 쓰지만 정확히는 그렇지 않다. IoC는 큰 우산이고 DI는 그 안에 들어가는 한 가지 기법이다.
+
+콜백을 등록해 두고 프레임워크가 호출해 주는 구조도 IoC고, 톰캣의 서블릿 컨테이너가 서블릿 인스턴스 생명주기를 관리하는 것도 IoC고, 스레드풀이 작업 객체를 받아서 실행하는 것도 IoC다. DI는 이 모든 IoC 중에서 "의존 객체를 어떻게 받을 것인가" 한 측면만을 다룬다.
 
 이 문서는 IoC라는 우산 자체와 그것을 구현하는 컨테이너의 동작을 본다. DI 자체의 세부(생성자/세터/필드 주입의 차이, `@Autowired` 매칭 규칙, 순환 의존성 해법 등)는 별도의 [Dependency_Injection](Dependency_Injection.md) 문서에서 다룬다.
 
@@ -77,7 +83,9 @@ public class OrderService {
 }
 ```
 
-객체를 생성하는 책임은 ServiceLocator에 넘겨졌지만, "누구를 의존하는지"는 여전히 OrderService 안에 숨어 있다. 외부에서 보면 OrderService의 의존 관계가 코드를 까 봐야 보인다. 그래서 DI보다 결합이 강하고 테스트가 어렵다. 스프링이 보편화되기 전 Java EE 환경에서 JNDI 기반으로 많이 썼고, 안드로이드처럼 DI 도입이 부담스러운 환경에서 가끔 만난다.
+객체를 생성하는 책임은 ServiceLocator에 넘겨졌지만, "누구를 의존하는지"는 여전히 OrderService 안에 숨어 있다. 외부에서 보면 OrderService의 의존 관계가 코드를 까 봐야 보인다.
+
+그래서 DI보다 결합이 강하고 테스트가 어렵다. 스프링이 보편화되기 전 Java EE 환경에서 JNDI 기반으로 많이 썼고, 안드로이드처럼 DI 도입이 부담스러운 환경에서 가끔 만난다.
 
 DI와 Service Locator의 차이는 "의존 관계가 외부에서 보이는가"로 갈린다. DI는 시그니처에 다 드러나고, Service Locator는 숨는다.
 
@@ -138,7 +146,9 @@ public class PaymentService {
 - Java config: `@Configuration` 클래스의 `@Bean` 메서드를 메타데이터로 변환한다.
 - XML: `<bean id="..." class="...">` 항목을 읽는다.
 
-이 시점에는 아직 어떤 빈도 인스턴스가 만들어지지 않는다. "이런 빈이 있을 것이다"라는 청사진만 `DefaultListableBeanFactory` 안의 맵에 쌓인다. 같은 이름의 BeanDefinition이 두 번 등록되면 기본적으로 나중 것이 앞 것을 덮어쓰는데, Spring Boot 2.1부터는 이 덮어쓰기가 디폴트로 막혀 있다. 빈 이름이 우연히 충돌하면 시작 실패로 빠르게 드러난다.
+이 시점에는 아직 어떤 빈도 인스턴스가 만들어지지 않는다. "이런 빈이 있을 것이다"라는 청사진만 `DefaultListableBeanFactory` 안의 맵에 쌓인다.
+
+같은 이름의 BeanDefinition이 두 번 등록되면 기본적으로 나중 것이 앞 것을 덮어쓰는데, Spring Boot 2.1부터는 이 덮어쓰기가 디폴트로 막혀 있다. 빈 이름이 우연히 충돌하면 시작 실패로 빠르게 드러난다.
 
 ### 2단계 — 빈 인스턴스 생성
 
@@ -155,28 +165,37 @@ BeanDefinition이 모이면 컨테이너는 싱글턴 빈들을 미리 만들기
 
 객체가 만들어지면 의존성을 채운다. 생성자 주입은 1단계와 2단계 사이에 같이 일어나고(생성자 인자를 미리 풀어서 넘겨야 하니까), 세터/필드 주입은 객체가 만들어진 다음에 별도로 수행된다.
 
-이때 `BeanPostProcessor`가 끼어든다. 가장 자주 보는 게 `AutowiredAnnotationBeanPostProcessor`로 `@Autowired` 처리를 담당한다. `CommonAnnotationBeanPostProcessor`는 `@PostConstruct`, `@Resource` 처리를 맡는다. AOP 프록시가 만들어지는 시점도 여기다. `AnnotationAwareAspectJAutoProxyCreator`가 빈을 감싸서 프록시로 교체한다.
+이때 `BeanPostProcessor`가 끼어든다. 가장 자주 보는 게 `AutowiredAnnotationBeanPostProcessor`로 `@Autowired` 처리를 담당한다.
+
+`CommonAnnotationBeanPostProcessor`는 `@PostConstruct`, `@Resource` 처리를 맡는다. AOP 프록시가 만들어지는 시점도 여기다.
+
+`AnnotationAwareAspectJAutoProxyCreator`가 빈을 감싸서 프록시로 교체한다.
 
 후처리가 끝나면 라이프사이클 콜백이 호출된다. 순서는 `@PostConstruct` → `InitializingBean.afterPropertiesSet()` → `@Bean(initMethod)`. 동일한 의미의 콜백이 셋이나 있는 건 역사적인 이유 때문이고, 새 코드에서는 `@PostConstruct`를 쓰면 충분하다.
 
 이 모든 과정이 끝나야 빈이 "사용 가능" 상태가 된다. 컨테이너가 시작되면서 무거운 일을 다 끝내 두는 셈이다.
 
-```text
-ApplicationContext.refresh()
-    ├─ BeanDefinition 수집 (스캔, config 처리)
-    ├─ BeanFactoryPostProcessor 실행 (BeanDefinition 변경 가능)
-    ├─ 싱글턴 빈 pre-instantiation
-    │     ├─ 생성자 호출 (생성자 주입 해결)
-    │     ├─ 필드/세터 주입
-    │     ├─ BeanPostProcessor.before
-    │     ├─ @PostConstruct / afterPropertiesSet
-    │     └─ BeanPostProcessor.after  (AOP 프록시 생성)
-    └─ ContextRefreshedEvent 발행
+아래 도식은 `refresh()`가 호출된 뒤 실행되는 단계를 순서대로 보여준다. 상자 안의 다섯 단계는 싱글턴 빈 하나마다 반복된다.
+
+```mermaid
+flowchart TD
+    A["ApplicationContext.refresh()"] --> B["BeanDefinition 수집 (스캔, config 처리)"]
+    B --> C["BeanFactoryPostProcessor 실행 (BeanDefinition 변경 가능)"]
+    C --> D1
+    subgraph pre["싱글턴 빈 pre-instantiation"]
+        D1["생성자 호출 (생성자 주입 해결)"] --> D2["필드/세터 주입"]
+        D2 --> D3["BeanPostProcessor.before"]
+        D3 --> D4["@PostConstruct / afterPropertiesSet"]
+        D4 --> D5["BeanPostProcessor.after (AOP 프록시 생성)"]
+    end
+    D5 --> E["ContextRefreshedEvent 발행"]
 ```
 
 ### 의존성 해결 순서가 만드는 함정
 
-같은 빈 정의에서 두 빈이 서로를 참조하면 컨테이너는 만들기 시작한 빈을 일단 "현재 생성 중" 상태로 표시해 두고 의존하는 빈을 만들러 간다. 그 의존 빈이 다시 첫 빈을 요구하면 "현재 생성 중"이 다시 발견되고 `BeanCurrentlyInCreationException`이 난다. 세터 주입에서는 부분적으로 해결되는데, 미완성 상태의 빈을 노출하는 early reference라는 메커니즘으로 빠져나온다. 이게 가능한 이유는 빈 객체 자체가 final 필드 없이 만들어진 상태라 뒤에 채워 넣을 수 있기 때문이다.
+같은 빈 정의에서 두 빈이 서로를 참조하면 컨테이너는 만들기 시작한 빈을 일단 "현재 생성 중" 상태로 표시해 두고 의존하는 빈을 만들러 간다. 그 의존 빈이 다시 첫 빈을 요구하면 "현재 생성 중"이 다시 발견되고 `BeanCurrentlyInCreationException`이 난다.
+
+세터 주입에서는 부분적으로 해결되는데, 미완성 상태의 빈을 노출하는 early reference라는 메커니즘으로 빠져나온다. 이게 가능한 이유는 빈 객체 자체가 final 필드 없이 만들어진 상태라 뒤에 채워 넣을 수 있기 때문이다.
 
 이런 동작은 IoC 컨테이너가 단순히 "객체를 만들어 주는 도구"가 아니라 객체 그래프의 구성 순서를 정교하게 푸는 그래프 해결 엔진이라는 걸 보여 준다.
 
@@ -217,7 +236,7 @@ ApplicationContext ctx = new ClassPathXmlApplicationContext("beans.xml");
 
 ### AnnotationConfigServletWebServerApplicationContext
 
-Spring Boot가 웹 애플리케이션을 띄울 때 내부에서 만드는 컨테이너다. 일반 ApplicationContext에 내장 톰캣/제티/언더토우 서버 관리 기능이 추가돼 있다. 직접 인스턴스화하는 일은 거의 없고 `SpringApplication.run()`을 통해 간접적으로 사용한다.
+Spring Boot가 웹 애플리케이션을 띄울 때 내부에서 만드는 컨테이너다. 일반 ApplicationContext에 내장 톰캣/제티/언더토우 서버 관리 기능이 추가돼 있다. 직접 인스턴스화하는 일은 거의 없고 `SpringApplication.run()`으로 간접적으로 사용한다.
 
 ### GenericApplicationContext
 
@@ -238,7 +257,7 @@ ctx.refresh();
 
 ## 빈 스코프와 컨테이너의 책임
 
-빈 스코프는 컨테이너가 빈 인스턴스를 얼마나 공유하느냐를 정한다. 같은 빈 정의에서 인스턴스를 하나만 만들어 모두 공유할지, 요청마다 새로 만들지에 대한 정책이다.
+빈 스코프는 컨테이너가 빈 인스턴스를 얼마나 공유하느냐를 정한다. 같은 빈 정의에서 인스턴스를 하나만 만들어 모두 공유할지, 요청마다 새로 만들지 정하는 정책이다.
 
 ### singleton (기본값)
 
@@ -278,13 +297,15 @@ public class ReportService {
 
 웹 환경에서만 의미가 있다. request는 HTTP 요청 하나당 하나, session은 HTTP 세션 하나당 하나, application은 ServletContext당 하나다. request 스코프 빈은 매 요청마다 새로 만들어지고 응답이 끝나면 폐기된다.
 
-이런 스코프 빈을 싱글턴 빈에 주입하려면 프록시가 필요하다. 싱글턴이 만들어질 때는 아직 요청이 없을 수 있으니 실제 객체를 직접 끼워 넣을 수 없기 때문이다. `@Scope(value = "request", proxyMode = ScopedProxyMode.TARGET_CLASS)`로 프록시 모드를 켜면 컨테이너가 CGLIB 프록시를 만들어 끼워 두고, 메서드 호출 시점에 현재 요청에 맞는 실제 빈으로 디스패치한다.
+이런 스코프 빈을 싱글턴 빈에 주입하려면 프록시가 필요하다. 싱글턴이 만들어질 때는 아직 요청이 없을 수 있으니 실제 객체를 직접 끼워 넣을 수 없기 때문이다.
+
+`@Scope(value = "request", proxyMode = ScopedProxyMode.TARGET_CLASS)`로 프록시 모드를 켜면 컨테이너가 CGLIB 프록시를 만들어 끼워 두고, 메서드 호출 시점에 현재 요청에 맞는 실제 빈으로 디스패치한다.
 
 ### websocket과 사용자 정의 스코프
 
 `websocket` 스코프는 STOMP 세션 단위로 빈을 유지한다. 이외에 `Scope` 인터페이스를 직접 구현해서 사용자 정의 스코프를 만들 수도 있다. 멀티테넌시에서 테넌트별 빈을 분리하거나, 배치 작업 단위로 빈을 쓰고 버리는 패턴에서 가끔 쓴다.
 
-스코프는 결국 "빈 인스턴스를 누구와 공유하느냐"에 대한 컨테이너의 정책 결정이고, 이 정책 자체가 IoC가 다루는 영역이다. 객체의 생성과 파기 시점을 호출 측이 결정하지 않는다는 것 자체가 제어 역전이다.
+스코프는 결국 "빈 인스턴스를 누구와 공유하느냐"를 정하는 컨테이너의 정책 결정이고, 이 정책 자체가 IoC가 다루는 영역이다. 객체의 생성과 파기 시점을 호출 측이 결정하지 않는다는 것 자체가 제어 역전이다.
 
 ## IoC 컨테이너 없이 Java로만 만들어 보기
 
@@ -343,7 +364,11 @@ public class App {
 }
 ```
 
-이 50줄짜리 컨테이너가 하는 일을 보면 스프링이 하는 일의 핵심이 그대로 들어 있다. 첫째, 인터페이스와 구현 클래스를 매핑한다(BeanDefinition의 단순한 형태). 둘째, 생성자 파라미터 타입을 보고 재귀적으로 의존을 해결한다(생성자 주입). 셋째, 싱글턴 캐시를 둔다(스코프 관리). 스프링은 여기에 어노테이션 스캔, 라이프사이클 콜백, AOP, 스코프 다양화, 순환 의존성 처리, 프록시 생성 등을 더 얹은 것뿐이다.
+이 50줄짜리 컨테이너가 하는 일을 보면 스프링이 하는 일의 핵심이 그대로 들어 있다. 첫째, 인터페이스와 구현 클래스를 매핑한다(BeanDefinition의 단순한 형태).
+
+둘째, 생성자 파라미터 타입을 보고 재귀적으로 의존을 해결한다(생성자 주입). 셋째, 싱글턴 캐시를 둔다(스코프 관리).
+
+스프링은 여기에 어노테이션 스캔, 라이프사이클 콜백, AOP, 스코프 다양화, 순환 의존성 처리, 프록시 생성 등을 더 얹은 것뿐이다.
 
 직접 만들어 보면 두 가지가 분명해진다. IoC 컨테이너의 본질은 어렵지 않다는 점, 그리고 운영용 컨테이너가 되려면 위에 얹어야 할 게 많다는 점이다. 후자가 스프링의 가치다.
 
@@ -353,7 +378,9 @@ IoC 컨테이너는 무료가 아니다. 실제 운영에서 마주치는 비용
 
 ### 시작 시간
 
-스프링 컨테이너는 BeanDefinition 스캔, 빈 생성, AOP 프록시 작성, `@PostConstruct` 호출까지 전부 시작 시점에 한다. 빈이 수백 개 단위가 되면 시작 시간이 수 초에서 십수 초까지 늘어난다. 람다 함수처럼 콜드 스타트가 중요한 환경에서는 이 비용이 치명적이다. Spring Boot 3 이후로는 GraalVM native image로 AOT 컴파일을 통해 시작 시간을 1초 이내로 줄이는 길이 열렸지만, 리플렉션이나 동적 프록시를 쓰는 코드를 추가로 설정해 줘야 한다는 부담이 있다.
+스프링 컨테이너는 BeanDefinition 스캔, 빈 생성, AOP 프록시 작성, `@PostConstruct` 호출까지 전부 시작 시점에 한다. 빈이 수백 개 단위가 되면 시작 시간이 수 초에서 십수 초까지 늘어난다.
+
+람다 함수처럼 콜드 스타트가 중요한 환경에서는 이 비용이 치명적이다. Spring Boot 3 이후로는 GraalVM native image로 AOT 컴파일해서 시작 시간을 1초 이내로 줄이는 길이 열렸지만, 리플렉션이나 동적 프록시를 쓰는 코드를 추가로 설정해 줘야 한다는 부담이 있다.
 
 큰 모놀리스에서는 개발 중에 자주 재시작하는 게 고통스럽다. spring-boot-devtools나 JRebel 같은 도구가 부분적으로 완화해 주지만 근본 해결은 아니다.
 
@@ -391,4 +418,6 @@ IoC 컨테이너는 무료가 아니다. 실제 운영에서 마주치는 비용
 - 컨테이너 없이 만들어 보는 미니 IoC
 - 컨테이너의 한계와 비용
 
-DI의 구체 메커니즘 — 생성자/세터/필드 주입의 비교, `@Autowired`의 매칭 규칙, `@Primary`/`@Qualifier`, 순환 의존성 해결, `@InjectMocks` 같은 테스트 패턴, NoSuchBeanDefinitionException 같은 예외 트러블슈팅 — 은 [Dependency_Injection](Dependency_Injection.md) 문서에서 다룬다. 둘을 같이 읽으면 "왜 IoC가 필요한가"와 "DI를 어떻게 쓰는가"가 함께 잡힌다.
+DI의 구체 메커니즘 — 생성자/세터/필드 주입의 비교, `@Autowired`의 매칭 규칙, `@Primary`/`@Qualifier`, 순환 의존성 해결, `@InjectMocks` 같은 테스트 패턴, NoSuchBeanDefinitionException 같은 예외 트러블슈팅 — 은 [Dependency_Injection](Dependency_Injection.md) 문서에서 다룬다.
+
+둘을 같이 읽으면 "왜 IoC가 필요한가"와 "DI를 어떻게 쓰는가"가 함께 잡힌다.
