@@ -70,6 +70,7 @@ nav:
   - 인프라 보안:
     - Zero Trust: Zero_Trust_Architecture.md
     - Docker 컨테이너 보안: Container_Security.md
+    - 컨테이너 이미지 스캔: Container_Image_Scanning.md
     - 컨테이너 탈출(Container Escape): Container_Escape.md
     - 컨테이너 탈출 CVE 사례 분석: Container_Escape_CVE_Case_Studies.md
     - 샌드박스 런타임 gVisor·Kata: Sandboxed_Container_Runtimes_g_Visor_Kata.md
