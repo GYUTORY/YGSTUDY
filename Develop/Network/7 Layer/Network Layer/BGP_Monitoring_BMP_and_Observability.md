@@ -1,14 +1,16 @@
 ---
 title: BGP 관측 — BMP로 라우팅 테이블을 스트리밍하고 지표로 감시하기
 tags: [network, monitoring, observability, devops]
-updated: 2026-11-24
+updated: 2026-12-20
 ---
 
 # BGP 관측
 
 `show bgp summary`는 지금 이 순간의 상태만 보여준다. 새벽 3시에 세션이 두 번 떨어졌다가 올라왔다는 사실은 로그를 뒤져야 나오고, 어제 이 prefix의 AS_PATH가 어땠는지는 아무 데도 남아 있지 않다. 장애 보고를 받고 접속했을 때는 이미 복구돼 있는 경우가 많아서, "그때 무슨 일이 있었는지"를 물으면 대답할 근거가 없다. 이 문서는 그 근거를 남기는 쪽을 다룬다.
 
-[BGP 기본 문서](BGP.md)의 트러블슈팅 절이 장애가 났을 때 `show` 명령으로 좁혀가는 순서였다면, 여기서는 장애가 나기 전부터 계속 모아두는 구조를 만든다. BMP로 라우터의 테이블 변화를 스트리밍하고, exporter로 세션 지표를 시계열에 쌓고, 외부 관측점으로 인터넷이 우리 prefix를 어떻게 보는지 확인한 다음, flap 로그에서 원인을 가르는 절차까지 순서대로 본다. 경로 위조를 막는 쪽은 [RPKI와 ROV](BGP_Route_Security_RPKI_ROV.md), 세션 자체의 보호는 [TCP-AO와 GTSM](BGP_Session_Security_TCP_AO_GTSM.md)에서 다뤘고, 여기서는 그것들이 뚫렸거나 설정이 틀렸을 때 알아채는 방법에 집중한다.
+[BGP 기본 문서](BGP.md)의 트러블슈팅 절이 장애가 났을 때 `show` 명령으로 좁혀가는 순서였다면, 여기서는 장애가 나기 전부터 계속 모아두는 구조를 만든다. BMP로 라우터의 테이블 변화를 스트리밍하고, exporter로 세션 지표를 시계열에 쌓고, 외부 관측점으로 인터넷이 우리 prefix를 어떻게 보는지 확인한 다음, flap 로그에서 원인을 가르는 절차까지 순서대로 본다.
+
+경로 위조를 막는 쪽은 [RPKI와 ROV](BGP_Route_Security_RPKI_ROV.md), 세션 자체의 보호는 [TCP-AO와 GTSM](BGP_Session_Security_TCP_AO_GTSM.md)에서 다뤘고, 여기서는 그것들이 뚫렸거나 설정이 틀렸을 때 알아채는 방법에 집중한다.
 
 ---
 
@@ -52,7 +54,11 @@ BMP 쪽(collector 이후)은 "무슨 경로가 어떻게 바뀌었나"를 저장
 
 BMP(BGP Monitoring Protocol, RFC 7854)는 라우터가 자기 BGP 테이블의 변화를 외부 수신기(monitoring station, 보통 collector라고 부른다)로 흘려보내는 프로토콜이다. 몇 가지 성질을 알고 있어야 설정할 때 덜 헤맨다.
 
-라우터가 TCP 연결을 먼저 건다. collector는 listen만 하고, 연결이 맺어지면 라우터는 보내기만 한다. collector가 라우터에 뭔가를 요청하거나 설정을 바꾸는 경로는 없다. 그래서 collector가 죽어도 라우터의 BGP 동작에는 영향이 없다. 라우터는 일정 간격으로 재연결을 시도한다. IANA에 등록된 포트는 11019인데, 실제로는 OpenBMP가 5000을 쓰는 등 구현마다 다르니 양쪽을 맞춘다.
+라우터가 TCP 연결을 먼저 건다. collector는 listen만 하고, 연결이 맺어지면 라우터는 보내기만 한다.
+
+collector가 라우터에 뭔가를 요청하거나 설정을 바꾸는 경로는 없다. 그래서 collector가 죽어도 라우터의 BGP 동작에는 영향이 없다.
+
+라우터는 일정 간격으로 재연결을 시도한다. IANA에 등록된 포트는 11019인데, 실제로는 OpenBMP가 5000을 쓰는 등 구현마다 다르니 양쪽을 맞춘다.
 
 메시지 종류는 일곱 개다.
 
@@ -131,7 +137,13 @@ flowchart LR
     POST -.->|"BMP, L=1"| COL
 ```
 
-pre-policy에는 두 prefix가 다 있고 post-policy에는 허용된 하나만 있다. 같은 구성에서 `soft-reconfiguration inbound`를 빼면 pre-policy(L=0) 메시지가 아예 오지 않고 post-policy만 왔다. FRR은 정책 적용 전 경로를 따로 보관하지 않으면 pre-policy를 만들 수 없다. 설정에 `pre-policy`라고 썼는데 collector에는 안 보이면 이 옵션부터 확인한다. 보관 방식과 메모리 비용은 장비마다 다르지만, 어느 쪽이든 정책 적용 전 경로를 따로 들고 있어야 하니 메모리를 쓴다. full table을 받는 피어마다 pre-policy를 켜면 라우터 메모리가 피어 수만큼 늘어난다는 뜻이라, 처음에는 transit과 IX 피어에만 건다.
+pre-policy에는 두 prefix가 다 있고 post-policy에는 허용된 하나만 있다. 같은 구성에서 `soft-reconfiguration inbound`를 빼면 pre-policy(L=0) 메시지가 아예 오지 않고 post-policy만 왔다.
+
+FRR은 정책 적용 전 경로를 따로 보관하지 않으면 pre-policy를 만들 수 없다.
+
+설정에 `pre-policy`라고 썼는데 collector에는 안 보이면 이 옵션부터 확인한다.
+
+보관 방식과 메모리 비용은 장비마다 다르지만, 어느 쪽이든 정책 적용 전 경로를 따로 들고 있어야 하니 메모리를 쓴다. full table을 받는 피어마다 pre-policy를 켜면 라우터 메모리가 피어 수만큼 늘어난다는 뜻이라, 처음에는 transit과 IX 피어에만 건다.
 
 ### 라우터 설정
 
@@ -178,7 +190,13 @@ router bgp 65001
   bmp-activate server 1
 ```
 
-`initial-refresh`가 있는 이유는 BMP 연결이 처음 맺어질 때 라우터가 현재 테이블 전체를 한 번에 쏟아내기 때문이다. full table 피어가 몇 개 있으면 수백만 건이 몇 초 안에 collector로 들어간다. 여러 라우터가 동시에 재시작하는 상황(정전 후 복구)에서는 collector와 Kafka가 먼저 쓰러진다. `spread`로 시작 시각을 흩어놓는다. BMP는 인증이 없는 평문 TCP라서 collector 주소는 관리망 안에 두고 ACL로 라우터 loopback만 허용한다.
+`initial-refresh`가 있는 이유는 BMP 연결이 처음 맺어질 때 라우터가 현재 테이블 전체를 한 번에 쏟아내기 때문이다.
+
+full table 피어가 몇 개 있으면 수백만 건이 몇 초 안에 collector로 들어간다. 여러 라우터가 동시에 재시작하는 상황(정전 후 복구)에서는 collector와 Kafka가 먼저 쓰러진다.
+
+`spread`로 시작 시각을 흩어놓는다.
+
+BMP는 인증이 없는 평문 TCP라서 collector 주소는 관리망 안에 두고 ACL로 라우터 loopback만 허용한다.
 
 ---
 
@@ -186,9 +204,17 @@ router bgp 65001
 
 ### OpenBMP
 
-OpenBMP는 collector가 BMP를 받아 파싱해서 Kafka 토픽(`openbmp.parsed.peer`, `openbmp.parsed.unicast_prefix` 등)에 넣고, 소비자 앱이 PostgreSQL(보통 TimescaleDB 확장)에 쌓는 구조다. 라우터 → collector → Kafka → psql-app → DB 순서이고, 위 flowchart의 오른쪽 위 가지가 이것이다. Grafana는 DB를 직접 데이터소스로 읽는다.
+OpenBMP는 collector가 BMP를 받아 파싱해서 Kafka 토픽(`openbmp.parsed.peer`, `openbmp.parsed.unicast_prefix` 등)에 넣고, 소비자 앱이 PostgreSQL(보통 TimescaleDB 확장)에 쌓는 구조다.
 
-이 구성의 장점은 "2주 전 이 prefix가 어느 피어에서 어떤 AS_PATH로 들어왔나"를 SQL로 묻는다는 점이다. 비용은 데이터 양이다. full table 피어 하나만 해도 prefix가 100만 건 안팎이고 그 변화(churn)가 계속 쌓인다. 피어 수가 많은 라우터에서 pre-policy와 post-policy를 모두 저장하면 DB가 빠르게 커지므로 보존 기간을 정해 두고 오래된 파티션을 지운다. OpenBMP 프로젝트는 갱신 속도가 느린 편이라 도입 전에 저장소의 최근 커밋과 지원하는 BMP 확장(Loc-RIB, Adj-RIB-Out)을 확인한다. 이력 DB가 필요 없고 집계만 필요하면 pmacct의 `pmbmpd`처럼 가벼운 수신기도 대안이다.
+라우터 → collector → Kafka → psql-app → DB 순서이고, 위 flowchart의 오른쪽 위 가지가 이것이다.
+
+Grafana는 DB를 직접 데이터소스로 읽는다.
+
+이 구성의 장점은 "2주 전 이 prefix가 어느 피어에서 어떤 AS_PATH로 들어왔나"를 SQL로 묻는다는 점이다. 비용은 데이터 양이다.
+
+full table 피어 하나만 해도 prefix가 100만 건 안팎이고 그 변화(churn)가 계속 쌓인다. 피어 수가 많은 라우터에서 pre-policy와 post-policy를 모두 저장하면 DB가 빠르게 커지므로 보존 기간을 정해 두고 오래된 파티션을 지운다.
+
+OpenBMP 프로젝트는 갱신 속도가 느린 편이라 도입 전에 저장소의 최근 커밋과 지원하는 BMP 확장(Loc-RIB, Adj-RIB-Out)을 확인한다. 이력 DB가 필요 없고 집계만 필요하면 pmacct의 `pmbmpd`처럼 가벼운 수신기도 대안이다.
 
 ### GoBGP를 쓰는 두 가지 방법
 
@@ -247,13 +273,21 @@ gobgp neighbor 10.255.0.1 adj-in
 gobgp monitor adj-in 10.255.0.1
 ```
 
-이 방식은 BMP가 아니라 "피어가 우리에게 보낸 경로"만 보인다. Peer Up/Down 이벤트 이력이나 pre/post-policy 구분은 없다. 대신 배포가 가볍고 `gobgp monitor`가 변화를 스트림으로 내보내서 스크립트에 물리기 쉽다. collector는 라우터 입장에서 피어 하나일 뿐이다. 라우터 쪽에도 이 피어로 나가는 outbound 정책을 걸어 필요한 경로만 내보내게 하고, collector의 next-hop이 데이터 경로에 끼지 않게 한다.
+이 방식은 BMP가 아니라 "피어가 우리에게 보낸 경로"만 보인다. Peer Up/Down 이벤트 이력이나 pre/post-policy 구분은 없다. 대신 배포가 가볍고 `gobgp monitor`가 변화를 스트림으로 내보내서 스크립트에 물리기 쉽다.
+
+collector는 라우터 입장에서 피어 하나일 뿐이다.
+
+라우터 쪽에도 이 피어로 나가는 outbound 정책을 걸어 필요한 경로만 내보내게 하고, collector의 next-hop이 데이터 경로에 끼지 않게 한다.
 
 ---
 
 ## Prometheus 지표와 경보
 
-BMP 이력은 사후 분석용이고, 경보는 지표에서 만든다. exporter는 장비마다 다르다. FRR이면 `frr_exporter`가 vtysh에서 JSON을 읽어 `/metrics`로 내보낸다(기본 포트 9342). BIRD는 `bird_exporter`가 있다. 아래 지표 이름은 `frr_exporter` 기준이고, 버전에 따라 이름이 바뀌는 경우가 있으니 처음 붙일 때 `curl localhost:9342/metrics | grep bgp`로 지표 이름과 라벨(`afi`, `safi`, `peer` 등)을 확인하고 쿼리를 맞춘다.
+BMP 이력은 사후 분석용이고, 경보는 지표에서 만든다. exporter는 장비마다 다르다.
+
+FRR이면 `frr_exporter`가 vtysh에서 JSON을 읽어 `/metrics`로 내보낸다(기본 포트 9342). BIRD는 `bird_exporter`가 있다.
+
+아래 지표 이름은 `frr_exporter` 기준이고, 버전에 따라 이름이 바뀌는 경우가 있으니 처음 붙일 때 `curl localhost:9342/metrics | grep bgp`로 지표 이름과 라벨(`afi`, `safi`, `peer` 등)을 확인하고 쿼리를 맞춘다.
 
 ```yaml
 scrape_configs:
@@ -335,7 +369,11 @@ groups:
         labels: {severity: warn}
 ```
 
-`BGPPrefixDrop`에서 7일 최대값을 기준으로 삼는 이유가 있다. 평균을 쓰면 장애가 오래 이어졌을 때 평균 자체가 내려가서 경보가 스스로 풀린다. 새로 붙인 피어나 prefix 수가 원래 들쭉날쭉한 IX 피어는 이 룰이 계속 울린다. 그런 피어는 라벨로 분리해서 임계값을 다르게 준다. `BGPEmptyEstablished`는 [기본 문서](BGP.md)의 `(Policy)` 사례가 그대로 걸리는 룰이다. 세션이 올라와 있으니 state 경보는 조용하고, 이 룰만 문제를 알려 준다.
+`BGPPrefixDrop`에서 7일 최대값을 기준으로 삼는 이유가 있다. 평균을 쓰면 장애가 오래 이어졌을 때 평균 자체가 내려가서 경보가 스스로 풀린다.
+
+새로 붙인 피어나 prefix 수가 원래 들쭉날쭉한 IX 피어는 이 룰이 계속 울린다. 그런 피어는 라벨로 분리해서 임계값을 다르게 준다.
+
+`BGPEmptyEstablished`는 [기본 문서](BGP.md)의 `(Policy)` 사례가 그대로 걸리는 룰이다. 세션이 올라와 있으니 state 경보는 조용하고, 이 룰만 문제를 알려 준다.
 
 경보 피로가 가장 흔한 실패다. 처음 켜면 IX 피어의 작은 flap 때문에 하루에 수십 건이 울리고, 사흘 뒤에는 아무도 안 본다. page는 "지금 사람이 일어나야 하는 것"으로 한정하고(세션 down, 빈 Established), 나머지는 warn으로 채널에만 남긴다.
 
@@ -345,7 +383,9 @@ groups:
 
 라우터가 아무 이상 없다고 말해도 인터넷에서 다르게 보일 수 있다. 외부 관측점은 전 세계 라우터들이 자기 BGP 테이블을 공개 수집기에 흘려보낸 것이다.
 
-RIPE RIS는 `rrc00`, `rrc01`처럼 번호가 붙은 collector 여럿이 여러 IX에 걸쳐 있고, 수백 개 피어의 UPDATE를 MRT 파일로 보관한다. RIS Live는 같은 UPDATE를 websocket으로 실시간 중계한다. RouteViews는 같은 목적의 다른 프로젝트이고, `route-views.routeviews.org`에 telnet으로 붙어 looking glass처럼 `show ip bgp`를 칠 수 있다. bgp.tools는 웹 UI와 whois로 prefix와 ASN의 현재 origin, upstream 목록, 가시성을 보여준다.
+RIPE RIS는 `rrc00`, `rrc01`처럼 번호가 붙은 collector 여럿이 여러 IX에 걸쳐 있고, 수백 개 피어의 UPDATE를 MRT 파일로 보관한다. RIS Live는 같은 UPDATE를 websocket으로 실시간 중계한다.
+
+RouteViews는 같은 목적의 다른 프로젝트이고, `route-views.routeviews.org`에 telnet으로 붙어 looking glass처럼 `show ip bgp`를 칠 수 있다. bgp.tools는 웹 UI와 whois로 prefix와 ASN의 현재 origin, upstream 목록, 가시성을 보여준다.
 
 누가 어느 때 쓰는지는 이렇게 나눈다.
 
@@ -365,7 +405,7 @@ websocat "wss://ris-live.ripe.net/v1/ws/?client=ygstudy-check"
 
 `show ip bgp ... longer-prefixes`가 중요하다. 누군가 우리 `/24`를 `/25` 두 개로 쪼개서 광고하면(sub-prefix hijack) longest match 때문에 그쪽으로 트래픽이 간다. 우리가 광고한 `/24`만 보면 아무 이상이 없어 보이고 `moreSpecific: true`로 구독하거나 `longer-prefixes`로 조회해야 잡힌다.
 
-아래 도식은 같은 대역에 대해 정상 광고와 쪼갠 광고가 함께 있을 때 외부 라우터가 무엇을 고르는지 보여 준다.
+아래 도식은 같은 대역을 두고 정상 광고와 쪼갠 광고가 함께 있을 때 외부 라우터가 무엇을 고르는지 보여 준다.
 
 ```mermaid
 flowchart LR
@@ -413,7 +453,11 @@ sequenceDiagram
 
 본문과 함께 볼 지점은 5번째 화살표다. 탐지 로직이 BGPalerter 안에서 일어나서, 관측점 몇 곳이 같은 이상을 봐야 알림이 나가는지가 오탐과 지연을 결정한다. 임계값이 낮으면(1) 한 관측점의 일시적인 경로 변경에도 울리고, 높으면 알림이 늦다. 4 정도에서 시작해서 조정한다.
 
-알림을 받은 뒤 할 수 있는 일은 생각보다 적다. 우리 prefix가 `/24`면 `/25`로 쪼개서 맞서는 방법이 있지만, 인터넷은 `/24`보다 긴 prefix를 대부분 버려서 `/24` hijack에는 소용이 없다. 실제로는 우리 upstream과 공격자의 upstream NOC에 연락해서 필터링을 요청하는 게 거의 전부이고, 그 연락처를 미리 정리해 둬야 한다. ROA가 등록돼 있고 상대 upstream이 ROV를 하고 있다면 공격자의 경로는 invalid로 버려진다. 그래서 알림 체계보다 [RPKI ROA 등록](BGP_Route_Security_RPKI_ROV.md)이 먼저다.
+알림을 받은 뒤 할 수 있는 일은 생각보다 적다. 우리 prefix가 `/24`면 `/25`로 쪼개서 맞서는 방법이 있지만, 인터넷은 `/24`보다 긴 prefix를 대부분 버려서 `/24` hijack에는 소용이 없다.
+
+실제로는 우리 upstream과 공격자의 upstream NOC에 연락해서 필터링을 요청하는 게 거의 전부이고, 그 연락처를 미리 정리해 둬야 한다.
+
+ROA가 등록돼 있고 상대 upstream이 ROV를 하고 있다면 공격자의 경로는 invalid로 버려진다. 그래서 알림 체계보다 [RPKI ROA 등록](BGP_Route_Security_RPKI_ROV.md)이 먼저다.
 
 ### BGPalerter 설정
 
@@ -480,7 +524,13 @@ persistStatus: true
   group: edge
 ```
 
-`path` 항목이 leak 탐지에 쓰인다. AS_PATH에 있어서는 안 되는 ASN 조합을 정규식으로 적어 두면 그 조합이 보일 때 알린다. 예를 들어 우리가 두 transit 사이에 낀 구조에서 한 transit이 다른 transit 경로를 우리에게서 받아 재광고하는 leak이 전형적이다. 어느 ASN을 금지할지는 [BGP Community와 라우팅 정책](BGP_Community_and_Routing_Policy.md) 쪽 정책 설계와 맞춰서 정한다. `ignoreMorespecifics: false`가 기본이라 sub-prefix도 잡힌다. 의도적으로 `/24`를 `/25` 두 개로 광고하는 트래픽 엔지니어링을 쓰고 있다면([Anycast와 트래픽 엔지니어링](BGP_Anycast_and_Traffic_Engineering.md)) 그 prefix를 따로 등록해서 오탐을 막는다. 알림 간격 `notificationIntervalSeconds: 14400`은 같은 이상을 4시간에 한 번만 반복해서 알린다는 뜻이고, 지속 중인 hijack이면 이 간격이 길어서 놓치기 쉬우니 처음 알림을 받으면 사람이 상태를 직접 추적한다.
+`path` 항목이 leak 탐지에 쓰인다. AS_PATH에 있어서는 안 되는 ASN 조합을 정규식으로 적어 두면 그 조합이 보일 때 알린다.
+
+예를 들어 우리가 두 transit 사이에 낀 구조에서 한 transit이 다른 transit 경로를 우리에게서 받아 재광고하는 leak이 전형적이다. 어느 ASN을 금지할지는 [BGP Community와 라우팅 정책](BGP_Community_and_Routing_Policy.md) 쪽 정책 설계와 맞춰서 정한다.
+
+`ignoreMorespecifics: false`가 기본이라 sub-prefix도 잡힌다. 의도적으로 `/24`를 `/25` 두 개로 광고하는 트래픽 엔지니어링을 쓰고 있다면([Anycast와 트래픽 엔지니어링](BGP_Anycast_and_Traffic_Engineering.md)) 그 prefix를 따로 등록해서 오탐을 막는다.
+
+알림 간격 `notificationIntervalSeconds: 14400`은 같은 이상을 4시간에 한 번만 반복해서 알린다는 뜻이고, 지속 중인 hijack이면 이 간격이 길어서 놓치기 쉬우니 처음 알림을 받으면 사람이 상태를 직접 추적한다.
 
 ---
 
@@ -520,7 +570,13 @@ flowchart TD
     Q1 -->|"Cease 6/x"| ADMIN["운영 변경이나 max-prefix, 변경 이력 대조"]
 ```
 
-위 판별에서 가장 판별력이 좋은 단서는 down 간격이다. 간격이 hold time(기본 180초)에 거의 맞게 반복되면 세션이 수립된 뒤 그 시간 동안 아무 패킷도 못 받았다는 뜻이다. 가장 흔한 원인은 MTU 문제다. OPEN과 KEEPALIVE는 작아서 통과하는데, 세션이 올라간 직후 보내는 큰 UPDATE가 DF 비트가 켜진 상태에서 중간 구간의 작은 MTU에 걸려 사라진다. PMTUD용 ICMP가 막혀 있으면 재전송만 되풀이되고, TCP 스트림이 막히니 뒤에 오는 KEEPALIVE도 같이 못 간다. 세션은 Established까지 올라가고 prefix를 거의 못 받은 채(`PfxRcd` 0 또는 수십 개) hold time 후 끊긴다. [MTU, MSS, PMTUD](MTU_MSS_PMTUD.md) 문서의 증상과 같고, 해결은 경로 MTU 통일이나 `tcp-mss` 제한이다.
+위 판별에서 가장 판별력이 좋은 단서는 down 간격이다. 간격이 hold time(기본 180초)에 거의 맞게 반복되면 세션이 수립된 뒤 그 시간 동안 아무 패킷도 못 받았다는 뜻이다.
+
+가장 흔한 원인은 MTU 문제다. OPEN과 KEEPALIVE는 작아서 통과하는데, 세션이 올라간 직후 보내는 큰 UPDATE가 DF 비트가 켜진 상태에서 중간 구간의 작은 MTU에 걸려 사라진다.
+
+PMTUD용 ICMP가 막혀 있으면 재전송만 되풀이되고, TCP 스트림이 막히니 뒤에 오는 KEEPALIVE도 같이 못 간다. 세션은 Established까지 올라가고 prefix를 거의 못 받은 채(`PfxRcd` 0 또는 수십 개) hold time 후 끊긴다.
+
+[MTU, MSS, PMTUD](MTU_MSS_PMTUD.md) 문서의 증상과 같고, 해결은 경로 MTU 통일이나 `tcp-mss` 제한이다.
 
 아래 도식은 이 MTU 블랙홀이 hold time 간격 flap으로 이어지는 순서다. 작은 메시지는 지나가고 큰 UPDATE부터 막힌다는 점을 보면 된다.
 
@@ -540,7 +596,13 @@ sequenceDiagram
     Note over A,P: 재수립 후 같은 일이 hold time 간격으로 반복
 ```
 
-반대로 간격이 불규칙하고 같은 시각의 CPU 그래프에서 스파이크가 보이면 제어 평면 쪽이다. 라우터가 `bgpd`를 돌리는 소프트웨어 라우터라면 `top -H -p $(pidof bgpd)`로 스레드별 CPU를 본다. FRR에서는 `show thread cpu`(9 이후에는 `show event cpu`)가 이벤트별 소비 시간을 보여주고, 한 핸들러가 수 초씩 잡고 있으면 keepalive 송신이 밀린다. 하드웨어 라우터는 CoPP(control-plane policing)가 BGP 패킷을 drop하는지가 의심 대상이다. 평소에는 문제가 없다가 IGP 재계산이나 다른 피어의 table 교환이 겹치는 순간 제어 평면 큐가 넘치면서 keepalive가 밀려 hold timer가 만료된다. 이 부류는 BFD를 켜면 오히려 악화되기도 한다. BFD 패킷도 같은 제어 평면 자원을 타고, 감지 시간이 짧은 만큼 더 민감하게 flap하기 때문이다([BFD와 Graceful Restart](BGP_Graceful_Restart_BFD_Convergence.md)).
+반대로 간격이 불규칙하고 같은 시각의 CPU 그래프에서 스파이크가 보이면 제어 평면 쪽이다. 라우터가 `bgpd`를 돌리는 소프트웨어 라우터라면 `top -H -p $(pidof bgpd)`로 스레드별 CPU를 본다.
+
+FRR에서는 `show thread cpu`(9 이후에는 `show event cpu`)가 이벤트별 소비 시간을 보여주고, 한 핸들러가 수 초씩 잡고 있으면 keepalive 송신이 밀린다.
+
+하드웨어 라우터는 CoPP(control-plane policing)가 BGP 패킷을 drop하는지가 의심 대상이다. 평소에는 문제가 없다가 IGP 재계산이나 다른 피어의 table 교환이 겹치는 순간 제어 평면 큐가 넘치면서 keepalive가 밀려 hold timer가 만료된다.
+
+이 부류는 BFD를 켜면 오히려 악화되기도 한다. BFD 패킷도 같은 제어 평면 자원을 타고, 감지 시간이 짧은 만큼 더 민감하게 flap하기 때문이다([BFD와 Graceful Restart](BGP_Graceful_Restart_BFD_Convergence.md)).
 
 로그가 많을 때는 사람이 읽지 말고 집계한다. 아래 스크립트는 FRR 로그에서 피어별 down 횟수, 사유 분포, down 간격, 링크 down 동반 여부를 뽑는다.
 
@@ -594,7 +656,11 @@ for peer, ev in downs.items():
    링크 down 2초 이내 동반: 4/4
 ```
 
-첫 피어는 간격이 181~182초로 hold time에 붙어 있고 링크 이벤트가 없으니 위 flowchart의 MTU 쪽 가지로 간다. 둘째 피어는 4번 전부 링크 down과 겹쳐서 링크 문제다. 이 스크립트는 합성 로그에 맞춘 것이라 실제 장비의 로그 문구에 맞춰 정규식을 손봐야 한다. FRR 버전마다 `%ADJCHANGE` 뒤의 문구가 조금씩 다르다. 다른 NOS(IOS-XR, Junos)도 같은 틀에서 정규식만 바꾸면 된다.
+첫 피어는 간격이 181~182초로 hold time에 붙어 있고 링크 이벤트가 없으니 위 flowchart의 MTU 쪽 가지로 간다. 둘째 피어는 4번 전부 링크 down과 겹쳐서 링크 문제다.
+
+이 스크립트는 합성 로그에 맞춘 것이라 실제 장비의 로그 문구에 맞춰 정규식을 손봐야 한다.
+
+FRR 버전마다 `%ADJCHANGE` 뒤의 문구가 조금씩 다르다. 다른 NOS(IOS-XR, Junos)도 같은 틀에서 정규식만 바꾸면 된다.
 
 ---
 
@@ -606,4 +672,6 @@ BMP 데이터에서 flap을 세려면 Peer Up/Down 메시지로 세는 편이 �
 
 외부 관측점은 공짜가 아니라 서비스 제공자의 호의다. RIS Live에 `client=` 파라미터로 이름을 붙이는 건 문제가 생겼을 때 운영자가 연락할 단서를 남기라는 뜻이다. 여러 인스턴스를 띄워 같은 구독을 반복하지 말고 하나만 둔다.
 
-마지막으로 알림 경로 자체의 점검이다. 지표 수집기와 BGPalerter가 죽으면 경보가 영영 안 울린다. Prometheus는 `up == 0`과 별개로 `absent(frr_bgp_peer_state)`로 지표가 사라진 것을 잡고, BGPalerter는 주기적으로 heartbeat 성격의 테스트 알림을 보내서 알림 경로가 살아 있는지 확인한다. 한 번도 울린 적 없는 경보는 정상이라서가 아니라 연결이 끊겨서일 수 있다.
+마지막으로 알림 경로 자체의 점검이다. 지표 수집기와 BGPalerter가 죽으면 경보가 영영 안 울린다.
+
+Prometheus는 `up == 0`과 별개로 `absent(frr_bgp_peer_state)`로 지표가 사라진 것을 잡고, BGPalerter는 주기적으로 heartbeat 성격의 테스트 알림을 보내서 알림 경로가 살아 있는지 확인한다. 한 번도 울린 적 없는 경보는 정상이라서가 아니라 연결이 끊겨서일 수 있다.
