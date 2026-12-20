@@ -1,7 +1,7 @@
 ---
 title: 배스천 호스트 - private subnet 접근과 감사 구성
 tags: [network, linux, security]
-updated: 2026-10-17
+updated: 2026-12-20
 ---
 
 # 배스천 호스트 - private subnet 접근과 감사 구성
@@ -37,13 +37,17 @@ flowchart LR
     end
 ```
 
-배스천의 보안 그룹은 22번에 대해 사무실 IP, VPN 출구 IP, 개발자 집 IP 등 신뢰할 수 있는 대역만 허용한다. `0.0.0.0/0`으로 22번 열어두는 건 배스천이 아니라 그냥 공개된 SSH 서버다.
+배스천의 보안 그룹은 22번을 사무실 IP, VPN 출구 IP, 개발자 집 IP 등 신뢰할 수 있는 대역에만 연다. `0.0.0.0/0`으로 22번 열어두는 건 배스천이 아니라 그냥 공개된 SSH 서버다.
 
-`rds-sg`와 `app-sg`의 소스를 `10.0.1.0/24` 같은 CIDR로 적지 않고 `bastion-sg`로 적는 이유가 있다. 배스천이 교체돼서 IP가 바뀌어도 규칙을 손댈 필요가 없고, 같은 서브넷에 다른 인스턴스가 올라와도 자동으로 허용되지 않는다. 방향도 헷갈리기 쉽다. 규칙은 전부 inbound 쪽에 쓰고, 배스천의 outbound는 기본값(전체 허용)을 그대로 둬도 된다. 막고 싶으면 outbound를 22와 5432로 좁히는데, 그러면 패치용 yum/apt 접근까지 같이 막히니 미러 경로를 따로 열어야 한다.
+`rds-sg`와 `app-sg`의 소스를 `10.0.1.0/24` 같은 CIDR로 적지 않고 `bastion-sg`로 적는 이유가 있다. 배스천이 교체돼서 IP가 바뀌어도 규칙을 손댈 필요가 없고, 같은 서브넷에 다른 인스턴스가 올라와도 자동으로 허용되지 않는다.
+
+방향도 헷갈리기 쉽다. 규칙은 전부 inbound 쪽에 쓰고, 배스천의 outbound는 기본값(전체 허용)을 그대로 둬도 된다.
+
+막고 싶으면 outbound를 22와 5432로 좁히는데, 그러면 패치용 yum/apt 접근까지 같이 막히니 미러 경로를 따로 열어야 한다.
 
 ## 점프 서버 구성
 
-점프 서버(Jump Server)는 배스천 호스트를 통해 내부 서버로 SSH하는 방식이다. 두 가지 방법이 있다.
+점프 서버(Jump Server)는 배스천 호스트를 거쳐 내부 서버로 SSH하는 방식이다. 두 가지 방법이 있다.
 
 ### ProxyJump 방식
 
@@ -69,7 +73,9 @@ Host 10.0.3.*
 
 `ssh db-server` 한 번으로 배스천 경유가 자동으로 처리된다. `ssh 10.0.3.15`처럼 IP를 그대로 치면 `Host 10.0.3.*` 항목이 매칭돼서 같은 방식으로 경유한다. `ProxyJump`는 OpenSSH 7.3부터 지원된다.
 
-`Host app-server-*`에 `HostName 10.0.3.%n`으로 적어 서버 번호를 끼워 넣는 설정은 동작하지 않는다. OpenSSH 8.9에서 `ssh -G app-server-5`를 돌리면 `unknown key %n`으로 설정 파싱 자체가 실패한다. `HostName`이 받는 토큰은 `%h`와 `%%` 정도이고, 호스트 번호를 뽑아 쓰는 치환은 없다. 서버 수가 적으면 `Host app1`, `Host app2`처럼 항목을 나열하고, 많으면 위처럼 IP 대역 패턴으로 받는다.
+`Host app-server-*`에 `HostName 10.0.3.%n`으로 적어 서버 번호를 끼워 넣는 설정은 동작하지 않는다. OpenSSH 8.9에서 `ssh -G app-server-5`를 돌리면 `unknown key %n`으로 설정 파싱 자체가 실패한다.
+
+`HostName`이 받는 토큰은 `%h`와 `%%` 정도이고, 호스트 번호를 뽑아 쓰는 치환은 없다. 서버 수가 적으면 `Host app1`, `Host app2`처럼 항목을 나열하고, 많으면 위처럼 IP 대역 패턴으로 받는다.
 
 이전에는 `ProxyCommand`를 썼다.
 
@@ -134,7 +140,11 @@ ClientAliveCountMax 3
 LogLevel VERBOSE
 ```
 
-`PasswordAuthentication no`만 꺼도 안심하면 안 된다. 로컬에서 이 값만 끈 sshd에 접속을 거부당했을 때 `Permission denied (publickey,keyboard-interactive)`가 돌아왔다. 서버가 아직 keyboard-interactive를 인증 수단으로 알려주고 있다는 뜻이다. PAM을 쓰는 설정(`UsePAM yes`)에서는 이 경로가 비밀번호 입력 창구가 될 수 있어서 `KbdInteractiveAuthentication no`를 같이 둔다. 8.7 이전 버전은 이름이 `ChallengeResponseAuthentication`이다. `LogLevel VERBOSE`는 로그에 접속에 쓴 키 지문이 남게 하려고 올린다.
+`PasswordAuthentication no`만 꺼도 안심하면 안 된다. 로컬에서 이 값만 끈 sshd에 접속을 거부당했을 때 `Permission denied (publickey,keyboard-interactive)`가 돌아왔다.
+
+서버가 아직 keyboard-interactive를 인증 수단으로 알려주고 있다는 뜻이다. PAM을 쓰는 설정(`UsePAM yes`)에서는 이 경로가 비밀번호 입력 창구가 될 수 있어서 `KbdInteractiveAuthentication no`를 같이 둔다. 8.7 이전 버전은 이름이 `ChallengeResponseAuthentication`이다.
+
+`LogLevel VERBOSE`는 로그에 접속에 쓴 키 지문이 남게 하려고 올린다.
 
 사양은 작아도 된다. 터널만 중계하면 CPU는 거의 안 쓴다. 다만 인스턴스 네트워크 대역폭이 터널 처리량의 상한이라서, `pg_dump` 결과를 이 경로로 내려받는 용도가 있으면 nano급은 느릴 수 있다. 용도를 먼저 정하고 사양을 고른다.
 
@@ -144,13 +154,23 @@ LogLevel VERBOSE
 
 fail2ban은 auth 로그에서 실패 횟수를 세고 임계값을 넘은 IP를 방화벽에서 막는다. 배스천에 두면 로그가 깨끗해지긴 한다. 그런데 효과는 생각보다 작았다.
 
-SG가 이미 사무실 IP만 허용하고 있으면 외부 스캐너는 sshd까지 오지 못한다. 로그에 실패가 남는다면 대부분 우리 팀 사람이다. 에이전트에 키가 여러 개 들어 있으면 서버가 `MaxAuthTries`(여기서는 3)를 채우기 전에 키를 하나씩 시도하다가 `Too many authentication failures`로 끊기는데, 이게 실패로 집계된다. 사무실이 NAT 하나로 나가면 한 사람의 실수가 사무실 전체 차단으로 번진다. 그렇다고 `ignoreip`에 사무실 IP를 넣으면 보호 대상이 거의 사라진다. 차단은 인스턴스 안에만 있어서 교체하면 같이 사라지는 점도 걸린다. 키 인증만 허용하는 서버에서 무차별 대입은 어차피 성공하지 못하므로 fail2ban은 로그 소음 정리용으로만 보고, 실제 방어선은 SG와 키 인증에 둔다. 가장 흔한 원인은 에이전트 키 개수라서, `IdentitiesOnly yes`와 `IdentityFile` 지정으로 시도하는 키 수를 줄이면 잠기는 일이 없어진다.
+SG가 이미 사무실 IP만 허용하고 있으면 외부 스캐너는 sshd까지 오지 못한다. 로그에 실패가 남는다면 대부분 우리 팀 사람이다.
+
+에이전트에 키가 여러 개 들어 있으면 서버가 `MaxAuthTries`(여기서는 3)를 채우기 전에 키를 하나씩 시도하다가 `Too many authentication failures`로 끊기는데, 이게 실패로 집계된다.
+
+사무실이 NAT 하나로 나가면 한 사람의 실수가 사무실 전체 차단으로 번진다. 그렇다고 `ignoreip`에 사무실 IP를 넣으면 보호 대상이 거의 사라진다.
+
+차단은 인스턴스 안에만 있어서 교체하면 같이 사라지는 점도 걸린다. 키 인증만 허용하는 서버에서 무차별 대입은 어차피 성공하지 못하므로 fail2ban은 로그 소음 정리용으로만 보고, 실제 방어선은 SG와 키 인증에 둔다.
+
+가장 흔한 원인은 에이전트 키 개수라서, `IdentitiesOnly yes`와 `IdentityFile` 지정으로 시도하는 키 수를 줄이면 잠기는 일이 없어진다.
 
 ### 단일 장애점 문제와 ASG로 1대 유지
 
 배스천이 한 대면 그 인스턴스가 죽는 순간 모든 사람이 서버에 못 들어간다. 장애를 복구하려고 접속하려는 시점에 하필 접속 경로가 죽어 있는 상황이다. EC2 한 대는 AZ 장애나 하드웨어 문제에 그대로 노출된다.
 
 Auto Scaling Group을 min=max=1로 두고 서브넷을 서로 다른 AZ 두 곳에 걸어두면 인스턴스가 죽었을 때 다른 AZ에서 새로 뜬다. 이 방식은 이중화가 아니라 자동 복구다. 복구되는 동안은 접속이 안 되고, 걸리는 시간은 상태 점검 실패 감지와 부팅 시간의 합이다. 분 단위로 본다.
+
+아래 도식은 AZ-a 장애 뒤 ASG가 AZ-c에 새 인스턴스를 띄우고 EIP를 다시 붙이는 순서를 보여준다.
 
 ```mermaid
 flowchart LR
@@ -174,11 +194,19 @@ aws ec2 associate-address --instance-id "$IID" \
   --region ap-northeast-2
 ```
 
-인스턴스 역할에 `ec2:AssociateAddress` 권한이 있어야 한다. `--allow-reassociation`을 빼면 EIP가 이전 인스턴스에 붙은 채일 때 실패한다. 여기서 반드시 따라오는 문제가 host key다. 인스턴스가 새로 뜨면 host key도 바뀌어서 모든 사람에게 `REMOTE HOST IDENTIFICATION HAS CHANGED` 경고가 뜬다. host key를 SSM Parameter Store나 S3에 저장해 두었다가 부팅 때 `/etc/ssh/ssh_host_*`로 복원하거나, host 인증서(`ssh-keygen -s ca -h`)와 클라이언트 `known_hosts`의 `@cert-authority` 줄로 바꾸면 경고가 사라진다. 후자는 이 환경에서 돌려보지 않았다.
+인스턴스 역할에 `ec2:AssociateAddress` 권한이 있어야 한다. `--allow-reassociation`을 빼면 EIP가 이전 인스턴스에 붙은 채일 때 실패한다.
+
+여기서 반드시 따라오는 문제가 host key다. 인스턴스가 새로 뜨면 host key도 바뀌어서 모든 사람에게 `REMOTE HOST IDENTIFICATION HAS CHANGED` 경고가 뜬다.
+
+host key를 SSM Parameter Store나 S3에 저장해 두었다가 부팅 때 `/etc/ssh/ssh_host_*`로 복원하거나, host 인증서(`ssh-keygen -s ca -h`)와 클라이언트 `known_hosts`의 `@cert-authority` 줄로 바꾸면 경고가 사라진다.
+
+후자는 이 환경에서 돌려보지 않았다.
 
 ### 키가 퇴사자에게 남아 있을 때
 
-Session Manager 비교 절에서 적은 것처럼 퇴사자 키가 한 달 넘게 살아 있는 일이 생기는 이유는 단순하다. `authorized_keys`에 공개키가 들어 있고 공개키에는 사람이 없기 때문이다. sshd 로그에는 키 지문만 찍히는데, 그 지문이 누구 키인지는 따로 장부를 만들지 않으면 알 수 없다. 키 끝의 comment(`kim@laptop` 같은 문자열)는 아무나 바꿔 쓸 수 있어서 근거가 못 된다.
+Session Manager 비교 절에서 적은 것처럼 퇴사자 키가 한 달 넘게 살아 있는 일이 생기는 이유는 단순하다. `authorized_keys`에 공개키가 들어 있고 공개키에는 사람이 없기 때문이다.
+
+sshd 로그에는 키 지문만 찍히는데, 그 지문이 누구 키인지는 따로 장부를 만들지 않으면 알 수 없다. 키 끝의 comment(`kim@laptop` 같은 문자열)는 아무나 바꿔 쓸 수 있어서 근거가 못 된다.
 
 퇴사자 키를 삭제하는 건 한 번이면 끝나지만, 그 키가 다른 서버에 복사돼 있었는지는 확인이 안 된다. 근본적으로는 키 파일을 배포하지 않는 구성으로 가야 한다. 그 구성이 뒤에 나오는 SSH CA 서명 인증서다.
 
@@ -205,7 +233,9 @@ echo "ssh-ed25519 AAAA... kim" | sudo tee /home/kim/.ssh/authorized_keys
 sudo chown kim:kim /home/kim/.ssh/authorized_keys && sudo chmod 600 /home/kim/.ssh/authorized_keys
 ```
 
-이렇게 하면 `Accepted publickey for kim` 형태로 로그에 사람이 남는다. 한계는 계정 수명 주기를 사람이 챙겨야 한다는 점이다. 입사, 퇴사, 팀 이동마다 `useradd`와 `userdel`을 해야 하고, ASG로 인스턴스가 교체되면 계정이 사라지므로 user data나 AMI에 계정 목록을 심어야 한다. 키를 로컬 노트북에서 바꾸면(키 교체) 서버 쪽 `authorized_keys`도 다시 올려야 한다.
+이렇게 하면 `Accepted publickey for kim` 형태로 로그에 사람이 남는다. 한계는 계정 수명 주기를 사람이 챙겨야 한다는 점이다.
+
+입사, 퇴사, 팀 이동마다 `useradd`와 `userdel`을 해야 하고, ASG로 인스턴스가 교체되면 계정이 사라지므로 user data나 AMI에 계정 목록을 심어야 한다. 키를 로컬 노트북에서 바꾸면(키 교체) 서버 쪽 `authorized_keys`도 다시 올려야 한다.
 
 터널만 쓰는 사람에게는 셸이 필요 없다. 계정 셸을 `nologin`으로 두고 `Match` 블록에서 목적지를 제한하면 DB 터널 전용 계정을 만들 수 있다.
 
@@ -217,9 +247,15 @@ Match Group tunnel-only
   AllowAgentForwarding no
 ```
 
-로컬 sshd에서 `nologin` 계정으로 접속해 확인한 결과다. `ssh tunneluser@host id`는 `This account is currently not available.`로 거부되지만 `-L`로 포워딩은 열렸다. `PermitOpen`에 적은 `127.0.0.1:9000`은 응답이 왔고, 적지 않은 `127.0.0.1:22`로 연결한 쪽은 SSH 배너도 받지 못하고 닫혔다. 계정 셸을 막는 것과 터널을 막는 것은 별개라서 목적지 제한은 `PermitOpen`으로 따로 걸어야 한다.
+로컬 sshd에서 `nologin` 계정으로 접속해 확인한 결과다. `ssh tunneluser@host id`는 `This account is currently not available.`로 거부되지만 `-L`로 포워딩은 열렸다.
 
-하나 주의할 점이 있다. `useradd`로 만든 계정은 비밀번호 필드가 `!`(잠김)로 시작한다. `UsePAM no`로 띄운 테스트 sshd에서는 이 계정이 `User tunneluser not allowed because account is locked`로 거부됐고, `usermod -p '*'`로 바꾸니 접속됐다. 기본 Ubuntu 설정(`UsePAM yes`)에서는 이 문제가 나오지 않는 환경이 많지만, 설정을 줄여서 쓰는 배스천에서는 만날 수 있다.
+`PermitOpen`에 적은 `127.0.0.1:9000`은 응답이 왔고, 적지 않은 `127.0.0.1:22`로 연결한 쪽은 SSH 배너도 받지 못하고 닫혔다.
+
+계정 셸을 막는 것과 터널을 막는 것은 별개라서 목적지 제한은 `PermitOpen`으로 따로 걸어야 한다.
+
+하나 주의할 점이 있다. `useradd`로 만든 계정은 비밀번호 필드가 `!`(잠김)로 시작한다. `UsePAM no`로 띄운 테스트 sshd에서는 이 계정이 `User tunneluser not allowed because account is locked`로 거부됐고, `usermod -p '*'`로 바꾸니 접속됐다.
+
+기본 Ubuntu 설정(`UsePAM yes`)에서는 이 문제가 나오지 않는 환경이 많지만, 설정을 줄여서 쓰는 배스천에서는 만날 수 있다.
 
 ### SSH CA 서명 인증서로 키 배포 없애기
 
@@ -252,6 +288,8 @@ AuthorizedPrincipalsFile /etc/ssh/principals/%u
 
 감사 측면에서 가장 큰 차이는 로그다. 로컬 sshd 로그에는 `Accepted certificate ID "kim.dev1" (serial 0) signed by ED25519 CA SHA256:... via /tmp/bt/keys/ca.pub`처럼 `-I`로 넣은 ID가 찍혔다. 키 지문을 장부와 대조할 필요 없이 로그 한 줄에서 사람이 나온다.
 
+아래 도식은 인증서 발급부터 배스천이 로그인을 허용하기까지의 순서를 보여준다.
+
 ```mermaid
 sequenceDiagram
     participant DEV as 개발자
@@ -269,7 +307,9 @@ sequenceDiagram
 
 그림에서 CA 개인키를 쥔 곳은 서명 서비스 한 군데다. 이 서비스에 접근할 수 있는 사람이 곧 서버 접근 권한을 만들 수 있는 사람이어서, CA 개인키는 SSM Parameter Store SecureString이나 KMS 뒤에 두고 서명 호출을 감사한다. 서명 서비스는 Lambda든 사내 CLI든 상관없다. 중요한 건 그 앞에 SSO 인증이 있고 유효기간을 짧게 잡는 것이다.
 
-인증서는 로그인 시점에 만료를 검사한다. 이미 열린 세션이 만료 시각에 끊기는 건 아니라고 알고 있다(OpenSSH 동작 기준이고 이 환경에서 확인하지는 않았다). 퇴사자 계정이 SSO에서 막히면 새 인증서를 못 받으므로, 가장 오래 남는 접근 권한이 인증서 유효기간이 된다. 긴급하게 특정 인증서를 막아야 하면 `RevokedKeys` 파일에 등록할 수 있는데, 평소에는 유효기간을 짧게 가져가는 쪽이 낫다.
+인증서는 로그인 시점에 만료를 검사한다. 이미 열린 세션이 만료 시각에 끊기는 건 아니라고 알고 있다(OpenSSH 동작 기준이고 이 환경에서 확인하지는 않았다). 퇴사자 계정이 SSO에서 막히면 새 인증서를 못 받으므로, 가장 오래 남는 접근 권한이 인증서 유효기간이 된다.
+
+긴급하게 특정 인증서를 막아야 하면 `RevokedKeys` 파일에 등록할 수 있는데, 평소에는 유효기간을 짧게 가져가는 쪽이 낫다.
 
 전환은 기존 `authorized_keys`를 유지한 채 병행하다가 비우는 순서로 한다.
 
@@ -305,7 +345,15 @@ Host *
   ServerAliveInterval 60
 ```
 
-여기에 함정이 두 개 있고 둘 다 `ssh -G`로 확인했다. 첫째, ssh 설정은 처음 매칭된 값이 이긴다. 개인 override를 쓰려면 개인 항목이 `Include`보다 앞에 있어야 한다. 둘째, `Include`가 어느 `Host` 블록 뒤에 있으면 그 블록 안에서만 조건부로 읽힌다. `Match all` 없이 `Host 10.0.3.15` 바로 뒤에 `Include`를 두었더니 `ssh -G bastion`의 결과가 `user root`, `serveraliveinterval 60`으로 팀 설정이 통째로 무시됐다. 사이에 `Match all`을 넣어 블록을 닫으면 `user ec2-user`, `serveraliveinterval 30`으로 의도대로 읽혔고, `10.0.3.15`도 `user kim`에 `proxyjump bastion`이 붙었다. `IdentityFile` 같은 개인 경로는 팀 파일에 넣지 않고 각자 개인 파일에 둔다.
+여기에 함정이 두 개 있고 둘 다 `ssh -G`로 확인했다.
+
+첫째, ssh 설정은 처음 매칭된 값이 이긴다. 개인 override를 쓰려면 개인 항목이 `Include`보다 앞에 있어야 한다.
+
+둘째, `Include`가 어느 `Host` 블록 뒤에 있으면 그 블록 안에서만 조건부로 읽힌다. `Match all` 없이 `Host 10.0.3.15` 바로 뒤에 `Include`를 두었더니 `ssh -G bastion`의 결과가 `user root`, `serveraliveinterval 60`으로 팀 설정이 통째로 무시됐다.
+
+사이에 `Match all`을 넣어 블록을 닫으면 `user ec2-user`, `serveraliveinterval 30`으로 의도대로 읽혔고, `10.0.3.15`도 `user kim`에 `proxyjump bastion`이 붙었다.
+
+`IdentityFile` 같은 개인 경로는 팀 파일에 넣지 않고 각자 개인 파일에 둔다.
 
 ## SSH 터널링으로 private subnet 접근
 
@@ -354,7 +402,9 @@ ssh -fN -L 15432:10.0.2.50:5432 ec2-user@bastion
 lsof -ti :15432 -sTCP:LISTEN | xargs kill
 ```
 
-종료 명령에서 `-sTCP:LISTEN`을 빼면 안 된다. `lsof -ti :15432`만 쓰면 포트를 연 모든 프로세스가 나온다. 로컬에서 터널 리스너와 터널에 붙은 클라이언트(python으로 연결을 하나 유지했다)를 동시에 띄워 확인했더니 PID가 두 개 나왔다. 하나는 `ssh`, 하나는 `python3`였다. 여기에 `kill -9`를 붙이면 터널에 접속 중이던 DBeaver나 psql까지 같이 죽는다.
+종료 명령에서 `-sTCP:LISTEN`을 빼면 안 된다. `lsof -ti :15432`만 쓰면 포트를 연 모든 프로세스가 나온다.
+
+로컬에서 터널 리스너와 터널에 붙은 클라이언트(python으로 연결을 하나 유지했다)를 동시에 띄워 확인했더니 PID가 두 개 나왔다. 하나는 `ssh`, 하나는 `python3`였다. 여기에 `kill -9`를 붙이면 터널에 접속 중이던 DBeaver나 psql까지 같이 죽는다.
 
 혼자 쓰는 단발성 접속엔 이게 제일 편하다. 다만 세션이 끊어지면 재연결을 수동으로 해야 한다. 장시간 유지해야 하면 `autossh`나 `systemd` 유닛을 쓴다.
 
@@ -420,15 +470,23 @@ kex_exchange_identification: Connection closed by remote host
 Connection closed by UNKNOWN port 65535
 ```
 
-첫 줄이 실제 원인(홉 `a`의 Port 1 연결 거부)인데, 그 뒤로 홉마다 `kex_exchange_identification`이 연달아 찍히고 마지막은 `UNKNOWN port 65535`로 끝난다. 이 마지막 두 줄만 로그에서 잘라 보면 어느 홉이 문제인지 알 수 없다. 이런 상황에서는 홉마다 설정을 분리해서 하나씩 접속해 본다. `ssh a`, 이어서 `ssh b`처럼 앞에서부터 보고, 안 되는 홉을 찾으면 `ssh -vvv`로 본다. 점프 호스트도 자기 `Host` 항목의 `Port`, `User`, `IdentityFile`을 따로 읽는다는 것도 이 출력에서 확인됐다(`a`에 지정한 Port 1로 접속을 시도했다).
+첫 줄이 실제 원인(홉 `a`의 Port 1 연결 거부)인데, 그 뒤로 홉마다 `kex_exchange_identification`이 연달아 찍히고 마지막은 `UNKNOWN port 65535`로 끝난다. 이 마지막 두 줄만 로그에서 잘라 보면 어느 홉이 문제인지 알 수 없다.
+
+이런 상황에서는 홉마다 설정을 분리해서 하나씩 접속해 본다. `ssh a`, 이어서 `ssh b`처럼 앞에서부터 보고, 안 되는 홉을 찾으면 `ssh -vvv`로 본다.
+
+점프 호스트도 자기 `Host` 항목의 `Port`, `User`, `IdentityFile`을 따로 읽는다는 것도 이 출력에서 확인됐다(`a`에 지정한 Port 1로 접속을 시도했다).
 
 각 홉의 sshd가 TCP 포워딩을 허용해야 한다. 중간 홉에서 `PermitOpen`으로 허용 목적지를 좁혀둔 경우 목적지가 목록에 없으면 연결이 열리자마자 닫힌다. 로컬 실험에서 허용 안 된 목적지에 붙으면 SSH 배너도 받지 못하고 연결이 닫혔다. 체인이 안 풀리면 중간 홉의 `PermitOpen`부터 본다.
 
 ### ServerAliveInterval과 조용히 끊기는 터널
 
-터널은 연결이 끊긴 걸 늦게 아는 게 문제다. 중간 방화벽이나 NAT가 흐름 정보를 지워버리면 양 끝은 연결이 살아 있다고 믿는다. 로컬 포트는 계속 열려 있어서 DBeaver는 접속 시도 시점에 응답이 없다. AWS NAT Gateway는 흐름이 없는 연결을 350초 뒤에 끊는다는 것이 문서의 값이다. 노트북에서 배스천까지 가는 경로에는 NAT Gateway가 없고 사무실 방화벽이나 공유기가 이 역할을 한다. 설정값은 환경마다 다르다.
+터널은 연결이 끊긴 걸 늦게 아는 게 문제다. 중간 방화벽이나 NAT가 흐름 정보를 지워버리면 양 끝은 연결이 살아 있다고 믿는다. 로컬 포트는 계속 열려 있어서 DBeaver는 접속 시도 시점에 응답이 없다.
 
-`ServerAliveInterval 30`과 `ServerAliveCountMax 3`을 두면 ssh가 30초마다 응답을 요구하고, 3번 연속 응답이 없으면 연결을 종료한다. 90초 안에 끊긴 걸 감지한다는 계산이다. 이 숫자는 설정값에서 계산한 것이고, 서버 프로세스를 멈춰서 실측하려는 시도는 이 환경에서 하지 못했다. 서버 측 `ClientAliveInterval`과 `ClientAliveCountMax`는 배스천이 죽은 클라이언트 세션을 정리하는 데 쓴다. 양쪽을 같이 두는 편이 낫다.
+AWS NAT Gateway는 흐름이 없는 연결을 350초 뒤에 끊는다는 것이 문서의 값이다. 노트북에서 배스천까지 가는 경로에는 NAT Gateway가 없고 사무실 방화벽이나 공유기가 이 역할을 한다. 설정값은 환경마다 다르다.
+
+`ServerAliveInterval 30`과 `ServerAliveCountMax 3`을 두면 ssh가 30초마다 응답을 요구하고, 3번 연속 응답이 없으면 연결을 종료한다. 90초 안에 끊긴 걸 감지한다는 계산이다.
+
+이 숫자는 설정값에서 계산한 것이고, 서버 프로세스를 멈춰서 실측하려는 시도는 이 환경에서 하지 못했다. 서버 측 `ClientAliveInterval`과 `ClientAliveCountMax`는 배스천이 죽은 클라이언트 세션을 정리하는 데 쓴다. 양쪽을 같이 두는 편이 낫다.
 
 keepalive 없이 `-N` 터널을 쓰면, 종료돼야 할 때 안 끝나서 사람이 알아챌 때까지 먹통으로 남는 일이 생긴다. 종료만 되면 systemd나 autossh가 다시 붙여주기 때문에 감지가 곧 복구의 시작점이다.
 
@@ -442,7 +500,9 @@ channel_setup_fwd_listener_tcpip: cannot listen to port: 19000
 Could not request local forwarding.
 ```
 
-`ExitOnForwardFailure`를 안 쓰면 이 메시지가 찍히고도 종료 코드 `0`으로 끝났고, `-f`로 띄운 ssh는 포워딩 없이 살아 있었다. 로그인은 됐는데 포워딩만 빠진 프로세스가 하나 남은 셈이다. `ExitOnForwardFailure=yes`를 쓰면 종료 코드 `255`로 끝난다. systemd 유닛에 `ExitOnForwardFailure=yes`를 넣어둔 이유가 이것이다. 이 옵션이 없으면 `Restart=always`가 동작할 일이 없다. ssh가 종료되지 않으니 재시작 조건이 안 만들어진다.
+`ExitOnForwardFailure`를 안 쓰면 이 메시지가 찍히고도 종료 코드 `0`으로 끝났고, `-f`로 띄운 ssh는 포워딩 없이 살아 있었다. 로그인은 됐는데 포워딩만 빠진 프로세스가 하나 남은 셈이다.
+
+`ExitOnForwardFailure=yes`를 쓰면 종료 코드 `255`로 끝난다. systemd 유닛에 `ExitOnForwardFailure=yes`를 넣어둔 이유가 이것이다. 이 옵션이 없으면 `Restart=always`가 동작할 일이 없다. ssh가 종료되지 않으니 재시작 조건이 안 만들어진다.
 
 반대 상황도 있다. 누가 수동으로 `ssh -fN -L 15432:...`를 띄워둔 상태에서 유닛을 시작하면 포트가 이미 점유돼서 5초 간격으로 재시작을 반복한다. `systemctl status`에 위 bind 오류가 보이면 `ss -ltnp 'sport = :15432'`로 누가 쥐고 있는지 본다. 리스너가 `ssh` 프로세스면 위의 `lsof -sTCP:LISTEN` 방식으로 정리한다.
 
@@ -488,10 +548,12 @@ flowchart TB
 
 ### Session Manager의 동작 방식
 
-SSM Agent가 인스턴스에서 실행되고, 이 에이전트가 AWS Systems Manager 엔드포인트로 아웃바운드 HTTPS 연결을 유지한다. 사용자는 이 채널로 세션을 연다. 인바운드 22번 포트가 전혀 필요 없다.
+SSM Agent가 인스턴스에서 실행되고, 이 에이전트가 AWS Systems Manager 엔드포인트로 아웃바운드 HTTPS 연결을 유지한다. 사용자는 이 채널로 세션을 연다. 인바운드 22번 포트가 전혀 필요 없다. 아래 도식은 세션 요청이 인스턴스 쪽으로 들어오지 않고 서비스를 거쳐 에이전트가 맺어둔 연결로 전달되는 흐름을 보여준다.
 
-```
-사용자 → AWS Systems Manager 엔드포인트 → SSM Agent (인스턴스)
+```mermaid
+flowchart LR
+    U["사용자"] --> E["AWS Systems Manager 엔드포인트"]
+    E --> A["SSM Agent<br/>(인스턴스)"]
 ```
 
 인스턴스 보안 그룹에서 22번 포트 인바운드 규칙을 완전히 제거한다. 인터넷이나 사내망에서 직접 접근할 방법 자체가 사라진다.
@@ -509,9 +571,15 @@ sudo systemctl enable amazon-ssm-agent
 sudo systemctl start amazon-ssm-agent
 ```
 
-인스턴스에 IAM 역할을 붙여야 한다. 최소 권한으로 쓰려면 `AmazonSSMManagedInstanceCore` 관리형 정책을 쓴다. 이 정책은 에이전트가 인스턴스 상태를 보고하고(`ssm:UpdateInstanceInformation` 등), 세션 채널(`ssmmessages`)과 Run Command 메시지(`ec2messages`)를 주고받는 데 필요한 권한을 모아둔 것이다. 세부 액션 목록은 `aws iam get-policy-version`으로 현재 버전을 직접 확인하는 편이 정확하다.
+인스턴스에 IAM 역할을 붙여야 한다. 최소 권한으로 쓰려면 `AmazonSSMManagedInstanceCore` 관리형 정책을 쓴다.
 
-Session Manager 로그를 S3나 CloudWatch Logs로 보내려면 이 정책에 없는 권한이 인스턴스 역할에 더 필요하다. AWS 문서 기준으로 S3는 `s3:PutObject`(암호화된 버킷이면 `s3:GetEncryptionConfiguration`도), CloudWatch Logs는 `logs:CreateLogStream`, `logs:PutLogEvents`, `logs:DescribeLogGroups`, `logs:DescribeLogStreams`다. 로깅 설정을 켰는데 로그가 안 쌓이면 이쪽을 먼저 본다.
+이 정책은 에이전트가 인스턴스 상태를 보고하고(`ssm:UpdateInstanceInformation` 등), 세션 채널(`ssmmessages`)과 Run Command 메시지(`ec2messages`)를 주고받는 데 필요한 권한을 모아둔 것이다. 세부 액션 목록은 `aws iam get-policy-version`으로 현재 버전을 직접 확인하는 편이 정확하다.
+
+Session Manager 로그를 S3나 CloudWatch Logs로 보내려면 이 정책에 없는 권한이 인스턴스 역할에 더 필요하다.
+
+AWS 문서 기준으로 S3는 `s3:PutObject`(암호화된 버킷이면 `s3:GetEncryptionConfiguration`도), CloudWatch Logs는 `logs:CreateLogStream`, `logs:PutLogEvents`, `logs:DescribeLogGroups`, `logs:DescribeLogStreams`다.
+
+로깅 설정을 켰는데 로그가 안 쌓이면 이쪽을 먼저 본다.
 
 VPC에 인터넷 게이트웨이나 NAT가 없는 완전한 private 환경이면 ssm, ssmmessages, ec2messages에 대한 인터페이스 VPC 엔드포인트가 필요하다.
 
@@ -578,7 +646,9 @@ aws ec2-instance-connect open-tunnel --instance-id i-0123456789abcdef0 \
 ssh -p 2222 -i ~/.ssh/private-key.pem ec2-user@localhost
 ```
 
-보안 그룹 구성은 배스천과 방향이 같다. 엔드포인트에 SG를 붙이고(outbound 22를 대상 SG로), 대상 인스턴스 SG는 inbound 22의 소스를 그 엔드포인트 SG로 둔다. 대상 인스턴스에서 보이는 출발지는 클라이언트가 아니라 엔드포인트 ENI의 사설 IP다. 그래서 인스턴스의 sshd 로그에서는 누가 들어왔는지 알 수 없고, 실제 호출자는 CloudTrail의 `OpenTunnel` 이벤트에 남는다.
+보안 그룹 구성은 배스천과 방향이 같다. 엔드포인트에 SG를 붙이고(outbound 22를 대상 SG로), 대상 인스턴스 SG는 inbound 22의 소스를 그 엔드포인트 SG로 둔다.
+
+대상 인스턴스에서 보이는 출발지는 클라이언트가 아니라 엔드포인트 ENI의 사설 IP다. 그래서 인스턴스의 sshd 로그에서는 누가 들어왔는지 알 수 없고, 실제 호출자는 CloudTrail의 `OpenTunnel` 이벤트에 남는다.
 
 배스천, SSM, EICE는 이렇게 갈렸다.
 
@@ -592,7 +662,7 @@ ssh -p 2222 -i ~/.ssh/private-key.pem ec2-user@localhost
 | 비용 | EC2, EIP | VPC Endpoint 3개의 시간당 요금(NAT 없는 VPC) | 엔드포인트 자체 시간당 요금은 없다고 안내됨 |
 | VPC 밖, 온프레 대상 | 가능 | 등록 설정 필요 | 불가 |
 
-도식으로 정리하면 어디서 갈리는지가 분명하다.
+아래 도식은 대상 위치, 에이전트 설치 가능 여부, 기존 SSH 클라이언트 사용 여부를 차례로 물어 어떤 접속 방식으로 가는지 보여준다.
 
 ```mermaid
 flowchart TB
@@ -605,11 +675,17 @@ flowchart TB
     Q3 -->|"아니오"| R2
 ```
 
-EICE가 맞는 경우는 AMI를 마음대로 못 바꾸는 서드파티 어플라이언스, 에이전트를 올릴 수 없는 레거시 인스턴스, 스크립트와 도구가 SSH 클라이언트에 묶여 있는 경우다. 한계는 세 가지다. 세션 내용을 기록하지 않아서 감사 요구가 있으면 못 쓴다. 터널 한 번의 최대 지속 시간에 제한이 걸려 있다는 것이 문서의 내용이어서(1시간으로 기억하는데 확인이 필요하다), 장시간 DB 연결은 재연결을 전제로 해야 한다. 포트도 완전히 자유롭지 않다. `open-tunnel`은 TCP 포트를 지정할 수 있지만 IAM 조건 키(`ec2-instance-connect:remotePort` 등)로 허용 포트를 좁힐 수 있고, UDP는 대상이 아니다. 엔드포인트 개수와 동시 연결 수에는 쿼터가 있다. SSM 쪽은 NAT가 없는 VPC에서 인터페이스 엔드포인트 세 개가 시간당 요금이 붙으니 EICE가 더 싼 경우가 많다. 반대로 NAT Gateway가 이미 있으면 그 비용 차이는 줄어든다.
+EICE가 맞는 경우는 AMI를 마음대로 못 바꾸는 서드파티 어플라이언스, 에이전트를 올릴 수 없는 레거시 인스턴스, 스크립트와 도구가 SSH 클라이언트에 묶여 있는 경우다.
+
+한계는 세 가지다. 세션 내용을 기록하지 않아서 감사 요구가 있으면 못 쓴다. 터널 한 번의 최대 지속 시간에 제한이 걸려 있다는 것이 문서의 내용이어서(1시간으로 기억하는데 확인이 필요하다), 장시간 DB 연결은 재연결을 전제로 해야 한다.
+
+포트도 완전히 자유롭지 않다. `open-tunnel`은 TCP 포트를 지정할 수 있지만 IAM 조건 키(`ec2-instance-connect:remotePort` 등)로 허용 포트를 좁힐 수 있고, UDP는 대상이 아니다. 엔드포인트 개수와 동시 연결 수에는 쿼터가 있다.
+
+SSM 쪽은 NAT가 없는 VPC에서 인터페이스 엔드포인트 세 개가 시간당 요금이 붙으니 EICE가 더 싼 경우가 많다. 반대로 NAT Gateway가 이미 있으면 그 비용 차이는 줄어든다.
 
 ## 접근 이력 로깅과 감사 구성
 
-배스천 호스트든 Session Manager든, 누가 언제 어떤 서버에 들어갔는지는 기록이 있어야 한다. 감사 요청이 올 때 로그가 없으면 할 말이 없다. 로그는 종류마다 쌓이는 곳과 조회하는 사람이 다르다.
+배스천 호스트든 Session Manager든, 누가 언제 어떤 서버에 들어갔는지는 기록이 있어야 한다. 감사 요청이 올 때 로그가 없으면 할 말이 없다. 로그는 종류마다 쌓이는 곳과 조회하는 사람이 다르다. 아래 도식은 수집원, 저장소, 조회 주체를 왼쪽에서 오른쪽으로 이어서 보여준다.
 
 ```mermaid
 flowchart LR
@@ -666,7 +742,11 @@ ForceCommand /usr/bin/tlog-rec-session
 
 `tlog`는 터미널 입출력을 JSON으로 기록하고 나중에 재생할 수 있다. 설치와 설정은 별도 작업이 필요하지만, 보안 감사가 엄격한 환경에서는 이 수준의 로그가 요구된다. 이 도구는 로컬에 없어서 직접 돌려보지는 못했다.
 
-`ForceCommand`는 이 설정만으로 모든 접근을 기록하지 못한다. `ForceCommand echo FORCED_COMMAND_RAN`을 건 sshd에서 `ssh host id`는 `id` 대신 `FORCED_COMMAND_RAN`을 출력했지만, 같은 서버로 `-L 19000:127.0.0.1:9000` 터널을 열자 HTTP 200이 그대로 돌아왔다. `ForceCommand`는 셸이나 명령을 실행하는 세션 채널에만 적용되고, 포워딩 채널(`-L`, `-W`, `ProxyJump`)은 지나간다. 그러니 `tlog`를 `ForceCommand`로 걸어도 DB 터널이나 ProxyJump로 들어온 트래픽은 기록되지 않는다. 터널 접근이 있는 구성이라면 `AllowTcpForwarding`과 `PermitOpen`으로 허용 목적지를 좁혀서 막는다.
+`ForceCommand`는 이 설정만으로 모든 접근을 기록하지 못한다. `ForceCommand echo FORCED_COMMAND_RAN`을 건 sshd에서 `ssh host id`는 `id` 대신 `FORCED_COMMAND_RAN`을 출력했지만, 같은 서버로 `-L 19000:127.0.0.1:9000` 터널을 열자 HTTP 200이 그대로 돌아왔다.
+
+`ForceCommand`는 셸이나 명령을 실행하는 세션 채널에만 적용되고, 포워딩 채널(`-L`, `-W`, `ProxyJump`)은 지나간다.
+
+그러니 `tlog`를 `ForceCommand`로 걸어도 DB 터널이나 ProxyJump로 들어온 트래픽은 기록되지 않는다. 터널 접근이 있는 구성이라면 `AllowTcpForwarding`과 `PermitOpen`으로 허용 목적지를 좁혀서 막는다.
 
 로그를 배스천 서버 로컬에만 두면 서버가 교체되거나 날아가면 사라진다. CloudWatch Logs나 S3로 중앙화해야 한다. CloudWatch Agent 설정 파일(`amazon-cloudwatch-agent.json`)은 이렇게 쓴다.
 
@@ -688,7 +768,9 @@ ForceCommand /usr/bin/tlog-rec-session
 }
 ```
 
-`/var/log/secure`라는 키 아래에 `file_path`와 `log_group_name`을 바로 적는 구조의 JSON은 CloudWatch Agent가 읽는 형식이 아니다. `logs.logs_collected.files.collect_list` 배열 구조여야 한다. 적용은 `amazon-cloudwatch-agent-ctl -a fetch-config -m ec2 -s -c file:경로`로 한다. 인스턴스 역할에는 `CloudWatchAgentServerPolicy`가 필요하다.
+`/var/log/secure`라는 키 아래에 `file_path`와 `log_group_name`을 바로 적는 구조의 JSON은 CloudWatch Agent가 읽는 형식이 아니다. `logs.logs_collected.files.collect_list` 배열 구조여야 한다.
+
+적용은 `amazon-cloudwatch-agent-ctl -a fetch-config -m ec2 -s -c file:경로`로 한다. 인스턴스 역할에는 `CloudWatchAgentServerPolicy`가 필요하다.
 
 ### Session Manager 로깅
 
@@ -714,7 +796,11 @@ CloudWatch Logs로도 보낼 수 있다.
 }
 ```
 
-세션 중 실행한 명령과 출력이 S3나 CloudWatch Logs에 남는다. Session Manager 이전에 배스천을 쓸 때는 이 수준의 로깅을 구성하려면 별도 도구가 필요했는데, Session Manager는 설정 몇 줄로 된다. 다만 AWS 문서에는 포트 포워딩이나 `AWS-StartSSHSession`으로 연 세션은 이 로깅의 대상이 아니라고 적혀 있다. SSH가 데이터를 암호화하고 Session Manager는 터널 역할만 하기 때문이다. 셸 세션 기록과 터널 세션 기록은 별개이고, DB 접속에는 뒤에서 다룰 보완이 필요하다.
+세션 중 실행한 명령과 출력이 S3나 CloudWatch Logs에 남는다. 배스천을 쓸 때는 이 수준의 로깅에 별도 도구가 필요했는데, Session Manager는 설정 몇 줄로 된다.
+
+다만 AWS 문서에는 포트 포워딩이나 `AWS-StartSSHSession`으로 연 세션은 이 로깅의 대상이 아니라고 적혀 있다. SSH가 데이터를 암호화하고 Session Manager는 터널 역할만 하기 때문이다.
+
+셸 세션 기록과 터널 세션 기록은 별개이고, DB 접속에는 뒤에서 다룰 보완이 필요하다.
 
 ### CloudTrail로 접근 감사
 
@@ -778,7 +864,11 @@ Session Manager 접근 권한을 IAM으로 세밀하게 제어할 수도 있다.
 }
 ```
 
-첫 문장은 `Environment: production` 태그가 붙은 인스턴스에만 세션 시작을 허용하고, 두 번째 문장은 사용할 수 있는 세션 문서를 연다. 두 리소스를 한 문장에 넣고 태그 조건을 걸면 안 된다. 태그 조건은 인스턴스 리소스에 해당하는 조건이라서 문서 ARN 쪽 평가가 조건을 만족하지 못해 거부될 수 있다. 정확히 어떻게 평가되는지는 IAM 정책 시뮬레이터로 확인한다. 포트 포워딩을 쓰는 팀이라면 `AWS-StartPortForwardingSessionToRemoteHost` 문서를 허용하지 않아서 셸은 되는데 터널만 `AccessDenied`가 나는 경우도 흔하다.
+첫 문장은 `Environment: production` 태그가 붙은 인스턴스에만 세션 시작을 허용하고, 두 번째 문장은 사용할 수 있는 세션 문서를 연다. 두 리소스를 한 문장에 넣고 태그 조건을 걸면 안 된다.
+
+태그 조건은 인스턴스 리소스에 해당하는 조건이라서 문서 ARN 쪽 평가가 조건을 만족하지 못해 거부될 수 있다. 정확히 어떻게 평가되는지는 IAM 정책 시뮬레이터로 확인한다.
+
+포트 포워딩을 쓰는 팀이라면 `AWS-StartPortForwardingSessionToRemoteHost` 문서를 허용하지 않아서 셸은 되는데 터널만 `AccessDenied`가 나는 경우도 흔하다.
 
 ## 프로덕션 DB 접근 통제
 
@@ -816,7 +906,11 @@ CREATE EXTENSION pgaudit;
 
 이 환경의 PostgreSQL 14에는 pgaudit 확장이 없어서 직접 돌려보지 못했다. 위 값은 pgaudit 문서 기준이고, 반영 전 스테이징 DB에서 로그가 실제로 찍히는지 확인한다. 로그 쪽 `log_statement` 설정도 이 환경에서는 실행하지 않았다. RDS라면 로그를 CloudWatch Logs로 내보내는 옵션을 같이 켠다.
 
-여기서 제일 중요한 연결 문제가 있다. 터널을 거치면 DB 로그의 `host=` 값은 배스천(또는 SSM이 붙은 인스턴스)의 사설 IP다. 공용 DB 계정(`dbuser`)을 쓰고 있으면 DB 로그에도 누가 했는지가 나오지 않는다. 사람 단위로 추적하려면 DB 계정을 사람마다 만들거나, RDS IAM 인증으로 IAM 주체와 DB 계정을 묶는다. 그리고 DB 로그의 접속 시각을 sshd의 certificate ID 로그 또는 CloudTrail의 StartSession 시각과 시간대로 맞춰 대조한다. 두 로그가 시계가 다르면 이 대조가 틀어지므로 NTP 설정도 확인한다.
+터널을 거치면 DB 로그의 `host=` 값은 배스천(또는 SSM이 붙은 인스턴스)의 사설 IP다. 공용 DB 계정(`dbuser`)을 쓰고 있으면 DB 로그에도 누가 했는지가 나오지 않는다.
+
+사람 단위로 추적하려면 DB 계정을 사람마다 만들거나, RDS IAM 인증으로 IAM 주체와 DB 계정을 묶는다. DB 로그의 접속 시각을 sshd의 certificate ID 로그 또는 CloudTrail의 StartSession 시각과 시간대로 맞춰 대조한다.
+
+두 로그가 시계가 다르면 이 대조가 틀어지므로 NTP 설정도 확인한다.
 
 앞에서 만든 터널 전용 계정과 `PermitOpen`도 같이 쓴다. 터널로 열 수 있는 목적지를 DB 하나로 제한해 두면, 터널을 열 권한이 있는 사람이 배스천을 발판으로 다른 내부 서버를 긁는 길이 막힌다.
 
@@ -858,7 +952,7 @@ aws ssm describe-instance-information \
   --query "InstanceInformationList[].PingStatus"
 ```
 
-결과가 빈 배열이면 인스턴스가 SSM에 한 번도 등록되지 못한 것이다. `Online`이 아니라 `ConnectionLost`면 등록은 됐는데 연결이 끊겼다는 뜻이라 증상이 다르다.
+결과가 빈 배열이면 인스턴스가 SSM에 한 번도 등록되지 못했다. `Online`이 아니라 `ConnectionLost`면 등록은 됐는데 연결이 끊겼다는 뜻이라 증상이 다르다.
 
 - IAM 역할이 없거나 정책이 빠졌다. 인스턴스 프로파일에 `AmazonSSMManagedInstanceCore`가 있는지 본다. 역할을 인스턴스 시작 뒤에 붙였으면 에이전트를 재시작해야 등록되는 경우가 있다.
 - VPC Endpoint가 세 개 중 하나라도 빠졌다. `ssm`만 만들고 `ssmmessages`를 빼면 등록은 되는데 세션을 열 때 실패하는 형태로 나타날 수 있다. 세 개 모두 있어야 한다.
@@ -868,8 +962,12 @@ aws ssm describe-instance-information \
 
 ### SSM 포트 포워딩이 대용량 전송에서 느릴 때
 
-SSM 포트 포워딩은 로컬 → AWS 서비스(웹소켓) → 인스턴스 에이전트 → 대상 구간을 거친다. SSH 직결(`-L`)보다 중간 구간이 많아서 큰 덤프를 받을 때 처리량이 낮게 나오는 경우가 있다. 수치는 환경에 따라 달라서 이 문서에서는 측정하지 않았다. 대용량 전송이 필요하면 SSM으로 서버에 들어가서 서버 안에서 덤프를 만들고 S3에 올려 내려받는 식으로 경로를 바꾼다. 작은 쿼리 위주의 DBeaver 사용에는 체감 차이가 거의 없다.
+SSM 포트 포워딩은 로컬 → AWS 서비스(웹소켓) → 인스턴스 에이전트 → 대상 구간을 거친다. SSH 직결(`-L`)보다 중간 구간이 많아서 큰 덤프를 받을 때 처리량이 낮게 나오는 경우가 있다. 수치는 환경에 따라 달라서 이 문서에서는 측정하지 않았다.
+
+대용량 전송이 필요하면 SSM으로 서버에 들어가서 서버 안에서 덤프를 만들고 S3에 올려 내려받는 식으로 경로를 바꾼다. 작은 쿼리 위주의 DBeaver 사용에는 체감 차이가 거의 없다.
 
 ### 세션이 20분 만에 끊길 때
 
-Session Manager의 Idle session timeout 기본값은 20분이다. Preferences에서 1분에서 60분 사이로 바꿀 수 있다(문서 기준). 입력 없이 20분이 지나면 셸 세션이 종료된다. 포트 포워딩 세션에도 같은 값이 적용되는지는 문서에서 분명하지 않아서 팀 환경에서 직접 확인해 보는 편이 안전하다. 장시간 터널이 필요하면 끊겼을 때 다시 `aws ssm start-session`을 실행해 주는 루프를 두거나, 세션 시간이 문제 되는 용도는 배스천이나 EICE를 쓴다.
+Session Manager의 Idle session timeout 기본값은 20분이다. Preferences에서 1분에서 60분 사이로 바꿀 수 있다(문서 기준). 입력 없이 20분이 지나면 셸 세션이 종료된다.
+
+포트 포워딩 세션에도 같은 값이 적용되는지는 문서에서 분명하지 않아서 팀 환경에서 직접 확인해 보는 편이 안전하다. 장시간 터널이 필요하면 끊겼을 때 다시 `aws ssm start-session`을 실행해 주는 루프를 두거나, 세션 시간이 문제 되는 용도는 배스천이나 EICE를 쓴다.
