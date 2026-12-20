@@ -1,12 +1,14 @@
 ---
 title: BGP Route Reflector, Confederation, ADD-PATH — cluster-id, 경로 숨김, MED 진동, 계층 설계
 tags: [network, architecture]
-updated: 2026-11-24
+updated: 2026-12-20
 ---
 
 # BGP Route Reflector, Confederation, ADD-PATH
 
-[BGP](BGP.md)의 Route Reflector 절은 RR이 iBGP 풀 메시를 줄여 준다는 데서 끝난다. 운영에서 문제가 되는 건 그 뒤다. RR 두 대를 올렸더니 한 대가 받은 경로를 버리고 있고, 클라이언트는 가까운 출구를 두고 먼 출구로 나가고, 아무도 설정을 안 건드렸는데 UPDATE가 초당 10개씩 계속 나간다. 전부 RR가 경로를 하나만 골라서 내려보낸다는 규칙에서 나온다.
+[BGP](BGP.md)의 Route Reflector 절은 RR이 iBGP 풀 메시를 줄여 준다는 데서 끝난다. 운영에서 문제가 되는 건 그 뒤다.
+
+RR 두 대를 올렸더니 한 대가 받은 경로를 버리고 있고, 클라이언트는 가까운 출구를 두고 먼 출구로 나가고, 아무도 설정을 안 건드렸는데 UPDATE가 초당 10개씩 계속 나간다. 전부 RR가 경로를 하나만 골라서 내려보낸다는 규칙에서 나온다.
 
 이 문서는 FRR 8.1을 network namespace 위에서 돌린 결과로 쓴다. 라우터 한 대가 namespace 하나이고 링크는 veth, IGP는 OSPF(링크별 cost 지정)다. 랩은 다섯 개다.
 
@@ -41,6 +43,8 @@ l2# show bgp ipv4 unicast 203.0.113.0/24
 
 `Cluster list`가 경로를 거슬러 올라가는 순서로 찍힌다. 가장 가까운 m2가 맨 앞, 처음 reflect한 m1이 맨 뒤다. 이 목록이 곧 경로가 지나온 RR 기록이다.
 
+아래 도식은 같은 경로가 l1에서 l2까지 가면서 CLUSTER_LIST가 앞쪽부터 쌓이는 과정과, 되돌아온 경로가 폐기되는 지점을 보여준다.
+
 ```mermaid
 flowchart LR
     L1["l1<br/>ORIGINATOR_ID 10.255.0.11"] -->|"UPDATE"| M1["m1<br/>cluster-id 10.0.0.1"]
@@ -63,13 +67,19 @@ BGP: 10.255.0.1 rcvd UPDATE about 203.0.113.0/24 IPv4 unicast -- DENIED due to: 
 
 `reflected from the same cluster`가 CLUSTER_LIST 검사, `originator is us`가 ORIGINATOR_ID 검사다. 평소에는 안 보이다가 cluster-id를 만지는 작업 직후에 경로가 사라지면 이 두 줄부터 찾는다.
 
-계층에서 cluster-id를 복사해 붙이다 겹치는 실수도 같은 증상을 낸다. 랩 D에서 m2의 cluster-id를 m1과 같은 `10.0.0.1`로 바꿨더니 t가 m2에게 내려보내는 경로의 CLUSTER_LIST에 `10.0.0.1`이 들어 있어서 m2가 전부 버렸다. l2의 BGP 테이블이 완전히 비었고, 세션은 그대로 올라와 있었다. 장비를 늘리면서 설정 템플릿을 복제할 때 가장 흔하게 날 수 있는 형태다.
+계층에서 cluster-id를 복사해 붙이다 겹치는 실수도 같은 증상을 낸다. 랩 D에서 m2의 cluster-id를 m1과 같은 `10.0.0.1`로 바꿨더니 t가 m2에게 내려보내는 경로의 CLUSTER_LIST에 `10.0.0.1`이 들어 있어서 m2가 전부 버렸다. l2의 BGP 테이블이 완전히 비었고, 세션은 그대로 올라와 있었다.
+
+장비를 늘리면서 설정 템플릿을 복제할 때 가장 흔하게 날 수 있는 형태다.
 
 ## RR 이중화에서 cluster-id를 같게 할지 다르게 할지
 
-RR 한 대가 죽으면 클라이언트가 전부 갈 곳을 잃으니 RR는 거의 항상 두 대로 둔다. 클라이언트는 두 RR와 모두 세션을 맺는다. 이때 두 RR의 cluster-id를 같게 하느냐가 선택지다. 랩 C로 둘을 다 돌렸다. a가 eBGP로 203.0.113.0/24를 받아 rr1, rr2에 올리고, c가 두 RR에서 받는다. rr1과 rr2 사이에도 non-client 세션을 하나 걸어 뒀다.
+RR 한 대가 죽으면 클라이언트가 전부 갈 곳을 잃으니 RR는 거의 항상 두 대로 둔다. 클라이언트는 두 RR와 모두 세션을 맺는다.
 
-**같은 cluster-id (`10.0.0.99`)**
+이때 두 RR의 cluster-id를 같게 하느냐가 선택지다. 랩 C로 둘을 다 돌렸다.
+
+a가 eBGP로 203.0.113.0/24를 받아 rr1, rr2에 올리고, c가 두 RR에서 받는다. rr1과 rr2 사이에도 non-client 세션을 하나 걸어 뒀다.
+
+두 RR의 cluster-id를 모두 `10.0.0.99`로 맞춘 결과다.
 
 ```
 rr2# show bgp ipv4 unicast summary
@@ -87,7 +97,7 @@ c# show bgp ipv4 unicast 203.0.113.0/24
 
 rr2는 a에게 직접 받은 경로 하나만 갖는다. rr1이 reflect해 준 경로는 CLUSTER_LIST에 자기 cluster-id가 있어서 버렸다. c는 rr1, rr2에서 각각 한 개씩 받는다. RR끼리 서로 reflect해 봐야 둘 다 같은 경로를 이미 갖고 있으니 버려져도 손해가 없다는 게 같은 cluster-id의 논리다.
 
-**다른 cluster-id (`10.0.0.99`, `10.0.0.98`)**
+rr1을 `10.0.0.99`, rr2를 `10.0.0.98`로 다르게 둔 결과다.
 
 ```
 rr2# show bgp ipv4 unicast 203.0.113.0/24
@@ -105,6 +115,8 @@ rr2가 경로를 둘 갖는다. 직접 받은 것과 rr1을 거쳐 온 것이다
 
 차이가 드러나는 건 장애 때다. a와 rr1 사이, c와 rr2 사이 세션이 동시에 끊긴 상황을 만들었다. a는 rr2에만, c는 rr1에만 붙어 있다.
 
+아래 도식은 이 상태에서 rr2가 rr1로 reflect한 경로가 cluster-id 설정에 따라 폐기되거나 수락되는 갈림길을 보여준다.
+
 ```mermaid
 flowchart TD
     A["a (경로 출발)"] -->|"세션 정상"| RR2["rr2"]
@@ -119,13 +131,19 @@ flowchart TD
 
 같은 cluster-id일 때 c의 BGP 테이블은 비었다(`No BGP prefixes displayed, 0 exist`). a의 경로를 가진 rr2가 있고 c와 연결된 rr1이 있는데도 둘 사이를 넘어가지 못한다. rr2의 cluster-id를 `10.0.0.98`로 바꾸자 바로 경로가 도착했고, c에서 보이는 CLUSTER_LIST는 `10.0.0.99 10.0.0.98`이었다.
 
-이 구조는 "RR 한 쌍이 클러스터 하나"라는 가정에 기댄다. 클라이언트가 두 RR에 모두 붙어 있어야 같은 cluster-id가 성립하고, 클라이언트 쪽 세션이 어긋나는 순간 RR 사이 경로가 막힌다. 한 클라이언트가 한 RR에만 붙은 구성이 섞여 있거나 RR 사이 링크로 우회 경로를 기대한다면 cluster-id를 다르게 두는 편이 장애 때 덜 위험하다. 대신 경로가 늘어난다. 같은 cluster-id를 택했다면 RR 사이의 iBGP 세션은 실익이 없다. 랩 C의 `PfxRcd 0`이 그 세션이 하는 일이다.
+이 구조는 "RR 한 쌍이 클러스터 하나"라는 가정에 기댄다. 클라이언트가 두 RR에 모두 붙어 있어야 같은 cluster-id가 성립하고, 클라이언트 쪽 세션이 어긋나는 순간 RR 사이 경로가 막힌다.
+
+한 클라이언트가 한 RR에만 붙은 구성이 섞여 있거나 RR 사이 링크로 우회 경로를 기대한다면 cluster-id를 다르게 두는 편이 장애 때 덜 위험하다. 대신 경로가 늘어난다.
+
+같은 cluster-id를 택했다면 RR 사이의 iBGP 세션은 실익이 없다. 랩 C의 `PfxRcd 0`이 그 세션이 하는 일이다.
 
 한 가지 더 있다. cluster-id를 다르게 두면 경로가 RR 두 대 사이를 돌며 ORIGINATOR_ID 검사에 걸린다. 랩 C에서 a가 rr2로 보내는 광고를 막아 rr2가 rr1 경유 경로만 갖게 하자 rr2가 그 경로를 a에게 reflect했고, a의 로그에 `originator is us`가 찍혔다. 루프는 막히지만 불필요한 UPDATE가 오간다.
 
 ## 경로 숨김과 hot-potato 왜곡
 
 RR는 받은 경로 중 **best 하나만** 골라 클라이언트에 reflect한다. 그런데 best는 RR 위치에서 본 IGP cost로 정해진다. 클라이언트 입장에서 가장 가까운 출구와 RR가 고른 출구가 다르면, 클라이언트는 더 가까운 경로가 있다는 사실 자체를 모른다.
+
+아래 도식은 ASBR 둘과 RR, 클라이언트 c 사이의 IGP cost를 보여준다. rr에서 가까운 출구와 c에서 가까운 출구가 다르다.
 
 ```mermaid
 flowchart TB
@@ -155,7 +173,11 @@ Paths: (1 available, best #1, table default)
       Originator: 10.255.0.11, Cluster list: 10.255.0.1
 ```
 
-rr는 경로를 둘 갖고 있고 c는 하나만 갖는다. 나머지 하나가 path hiding이다. c가 a를 고르는 게 아니라 고를 선택지가 없다. IGP metric 5짜리 b 경로를 두고 20짜리로 나가므로 hot-potato(가장 가까운 출구로 빨리 내보낸다는 원칙)가 깨진다. 패킷이 필요 이상으로 AS 내부를 긴 거리로 돌아 나간다. 링크 지연이나 비용이 같다면 눈에 안 띄고, 출구 사이의 거리가 큰 광역망에서는 지연으로 드러난다.
+rr는 경로를 둘 갖고 있고 c는 하나만 갖는다. 나머지 하나가 path hiding이다.
+
+c가 a를 고르는 게 아니라 고를 선택지가 없다. IGP metric 5짜리 b 경로를 두고 20짜리로 나가므로 hot-potato(가장 가까운 출구로 빨리 내보낸다는 원칙)가 깨진다.
+
+패킷이 필요 이상으로 AS 내부를 긴 거리로 돌아 나간다. 링크 지연이나 비용이 같다면 눈에 안 띄고, 출구 사이의 거리가 큰 광역망에서는 지연으로 드러난다.
 
 `show bgp ipv4 unicast neighbors 10.255.0.13 advertised-routes`로 rr가 c에게 보낸 걸 보면 prefix 한 줄이다. 받는 쪽의 `Paths: (1 available)`와 함께 보면 숨겨진 걸 알아챌 수 있다.
 
@@ -190,7 +212,11 @@ flowchart TD
     S4 --> S1
 ```
 
-S4에서 rr2의 best가 rr1에게서 받은 경로(b)가 되면, rr2는 클라이언트가 아닌 rr1에게 그 경로를 되돌려 주지 않고 c의 경로도 철회한다. rr1의 후보에서 c가 사라지면 a가 MED로 탈락하던 이유가 없어져 S1로 돌아간다. 비교가 A-B-C 순환(A가 C에 지고, C가 B에 지고, B가 A에 지는)이라 안정점이 없다. 어느 한 라우터도 이상한 결정을 내리지 않는다. 전부 규칙대로다.
+S4에서 rr2의 best가 rr1에게서 받은 경로(b)가 되면, rr2는 클라이언트가 아닌 rr1에게 그 경로를 되돌려 주지 않고 c의 경로도 철회한다. rr1의 후보에서 c가 사라지면 a가 MED로 탈락하던 이유가 없어져 S1로 돌아간다.
+
+비교가 A-B-C 순환(A가 C에 지고, C가 B에 지고, B가 A에 지는)이라 안정점이 없다.
+
+어느 한 라우터도 이상한 결정을 내리지 않는다. 전부 규칙대로다.
 
 측정은 두 가지로 했다. 테이블 버전이 10초마다 약 100씩 올라갔다(181, 285, 391). rr1→rr2 방향 UPDATE 카운터는 10초 동안 541개에서 641개가 됐다. 설정도 토폴로지도 안 건드린 상태다. rr1의 best를 0.25초 간격으로 찍으면 65002(a), 65003(b), 65002, 65003이 번갈아 나온다.
 
@@ -204,13 +230,23 @@ S4에서 rr2의 best가 rr1에게서 받은 경로(b)가 되면, rr2는 클라�
 | `bgp deterministic-med` (양쪽 RR) | 101개, 그대로 |
 | `bgp always-compare-med` 추가 (양쪽 RR) | 0개 |
 
-`deterministic-med`는 경로를 이웃 AS별로 묶어서 비교 순서 의존성을 없애는 옵션이라 진동을 없앨 거라 기대하기 쉽다. 이 시나리오에서는 소용이 없었다. 위 순환은 비교 순서 때문이 아니라 MED가 일부 쌍에서만 적용되는 비전이성 때문이다. `always-compare-med`는 MED를 AS와 무관하게 비교해서 전체 순서를 만든다. 이 값으로 바꾸면 b(MED 0)가 a(MED 10)를 이기도록 선택이 바뀌고, 그 결과가 우리가 원하던 출구인지는 따로 따져야 한다. 모든 라우터에 같게 켜야 하고 외부 AS가 MED를 어떤 의미로 쓰는지 알아야 한다. 이 변경은 의도하지 않은 경로 이동으로 이어질 수 있다. RFC 7964는 이 방식 말고 RR가 경로를 더 많이 알려 주는 방식도 해법으로 다룬다. 진동의 정의와 사례는 RFC 3345에 있다.
+`deterministic-med`는 경로를 이웃 AS별로 묶어서 비교 순서 의존성을 없애는 옵션이라 진동을 없앨 거라 기대하기 쉽다. 이 시나리오에서는 소용이 없었다.
+
+위 순환은 비교 순서 때문이 아니라 MED가 일부 쌍에서만 적용되는 비전이성 때문이다.
+
+`always-compare-med`는 MED를 AS와 무관하게 비교해서 전체 순서를 만든다. 이 값으로 바꾸면 b(MED 0)가 a(MED 10)를 이기도록 선택이 바뀌고, 그 결과가 우리가 원하던 출구인지는 따로 따져야 한다.
+
+모든 라우터에 같게 켜야 하고 외부 AS가 MED를 어떤 의미로 쓰는지 알아야 한다. 이 변경은 의도하지 않은 경로 이동으로 이어질 수 있다.
+
+RFC 7964는 이 방식 말고 RR가 경로를 더 많이 알려 주는 방식도 해법으로 다룬다. 진동의 정의와 사례는 RFC 3345에 있다.
 
 경로를 RR끼리 더 많이 알려 주는 해법이 ADD-PATH다.
 
 ## ADD-PATH, best-external, diverse path
 
-ADD-PATH(RFC 7911)는 NLRI에 4바이트 path identifier를 붙여서 같은 prefix에 대해 경로 여러 개를 한 세션에 실어 보내게 한다. 기본 BGP는 prefix당 UPDATE 하나가 이전 것을 덮어쓰기 때문에(implicit withdraw) 같은 prefix의 두 번째 경로는 첫 번째를 밀어낸다. identifier로 경로를 구분하면 덮어쓰기가 안 일어난다. AFI/SAFI별로 send, receive를 협상하고, FRR에서는 RR 쪽에 `addpath-tx-all-paths`를 건다.
+ADD-PATH(RFC 7911)는 NLRI에 4바이트 path identifier를 붙여서 같은 prefix의 경로 여러 개를 한 세션에 실어 보내게 한다. 기본 BGP는 prefix당 UPDATE 하나가 이전 것을 덮어쓰기 때문에(implicit withdraw) 같은 prefix의 두 번째 경로는 첫 번째를 밀어낸다.
+
+identifier로 경로를 구분하면 덮어쓰기가 안 일어난다. AFI/SAFI별로 send, receive를 협상하고, FRR에서는 RR 쪽에 `addpath-tx-all-paths`를 건다.
 
 ```
 router bgp 65000
@@ -244,7 +280,11 @@ Paths: (2 available, best #1, table default)
 
 c가 metric 5짜리 b 경로를 best로 고른다. 도착한 경로 두 개는 CLUSTER_LIST도 ORIGINATOR_ID도 정상이다. 같은 RR에서 같은 prefix를 두 번 받은 것이고, path identifier(`AddPath ID: RX 2, 3`)로 구분한다.
 
-ADD-PATH는 RR가 클라이언트에게 주는 경로를 늘릴 뿐이다. 선택은 클라이언트가 자기 IGP 기준으로 한다. 클라이언트 입장에서 hot-potato가 되살아나고, RR 위치에 의존하던 결과가 사라진다. 이 때문에 MED 진동의 해법으로도 쓴다. 순환하는 경로가 모두 보이면 각 라우터가 같은 전체 집합에서 고르니 일관된 결과가 나온다. 랩 B에서 ADD-PATH로 진동을 막는 실험은 하지 않았다.
+ADD-PATH는 RR가 클라이언트에게 주는 경로를 늘릴 뿐이다. 선택은 클라이언트가 자기 IGP 기준으로 한다.
+
+클라이언트 입장에서 hot-potato가 되살아나고, RR 위치에 의존하던 결과가 사라진다. 이 때문에 MED 진동의 해법으로도 쓴다.
+
+순환하는 경로가 모두 보이면 각 라우터가 같은 전체 집합에서 고르니 일관된 결과가 나온다. 랩 B에서 ADD-PATH로 진동을 막는 실험은 하지 않았다.
 
 ### 옵션 세 가지
 
@@ -254,7 +294,11 @@ ADD-PATH는 RR가 클라이언트에게 주는 경로를 늘릴 뿐이다. 선�
 | `addpath-tx-bestpath-per-AS` | 이웃 AS마다 best 하나 | c에서 경로 1개 |
 | 설정 없음 | best 하나 | c에서 경로 1개 |
 
-`per-AS`는 서로 다른 AS에서 들어온 경로를 각각 하나씩 보내는 옵션이다. 이 랩의 a, b는 같은 AS 65100에서 받은 경로라 AS당 하나만 나갔고, c는 `all-paths`일 때와 달리 a 경로 하나뿐이었다. 같은 이웃 AS에서 여러 출구로 들어오는 구조에서는 경로 숨김이 안 풀린다. 이웃 AS마다 하나로 상한을 두는 옵션이다. RR가 add-path 없이 클라이언트마다 다른 best를 계산해 주는 diverse path 방식(RFC 6774)은 이 랩에서 다루지 않았다. 여기서 diverse path는 `all-paths`나 `per-AS`로 서로 다른 출구의 경로를 클라이언트에 실어 보내는 것을 뜻한다.
+`per-AS`는 서로 다른 AS에서 들어온 경로를 각각 하나씩 보내는 옵션이다. 이 랩의 a, b는 같은 AS 65100에서 받은 경로라 AS당 하나만 나갔고, c는 `all-paths`일 때와 달리 a 경로 하나뿐이었다.
+
+같은 이웃 AS에서 여러 출구로 들어오는 구조에서는 경로 숨김이 안 풀린다. 이웃 AS마다 하나로 상한을 두는 옵션이다.
+
+RR가 add-path 없이 클라이언트마다 다른 best를 계산해 주는 diverse path 방식(RFC 6774)은 이 랩에서 다루지 않았다. 여기서 diverse path는 `all-paths`나 `per-AS`로 서로 다른 출구의 경로를 클라이언트에 실어 보내는 것을 뜻한다.
 
 ### best-external
 
@@ -284,7 +328,11 @@ RR가 두 경로를 다시 갖게 됐고, rr에서 c로도 둘이 내려간다. 
 | c의 bgpd VmRSS | 36.8MB | 41.9MB |
 | rr의 bgpd VmRSS | 47.5MB | 52.8MB |
 
-경로 20,000개 추가에 c는 약 5MB(경로당 250바이트 안팎), rr도 비슷하게 늘었다. 단일 측정이고 할당기 단편화가 섞여 있어서 근삿값이다. 이 숫자를 풀 테이블(경로 수 백만 단위)에 대입하면 경로 하나를 얹을 때마다 수백 MB 단위가 된다는 계산이 나오지만 그건 외삽이고 직접 재지는 않았다. 실제 비용은 경로당 속성이 얼마나 공유되느냐(AS_PATH가 다양할수록 비싸다)와 받는 경로 수에 따라 달라진다. ADD-PATH를 받는 클라이언트는 전부 이 만큼을 낸다. rr가 늘어난 5MB의 원인은 따로 분석하지 않았다.
+경로 20,000개 추가에 c는 약 5MB(경로당 250바이트 안팎), rr도 비슷하게 늘었다. 단일 측정이고 할당기 단편화가 섞여 있어서 근삿값이다.
+
+이 숫자를 풀 테이블(경로 수 백만 단위)에 대입하면 경로 하나를 얹을 때마다 수백 MB 단위가 된다는 계산이 나오지만 그건 외삽이고 직접 재지는 않았다. 실제 비용은 경로당 속성이 얼마나 공유되느냐(AS_PATH가 다양할수록 비싸다)와 받는 경로 수에 따라 달라진다.
+
+ADD-PATH를 받는 클라이언트는 전부 이 만큼을 낸다. rr가 늘어난 5MB의 원인은 따로 분석하지 않았다.
 
 `show bgp ipv4 unicast summary`의 `PfxRcd` 열은 ADD-PATH를 받으면 prefix가 아니라 **경로 수**를 센다(20,001 → 40,002). 같은 숫자로 prefix 수를 모니터링하던 곳은 경보 기준이 바뀐다.
 
@@ -349,7 +397,11 @@ r3에서 AS_PATH 앞에 괄호로 묶인 `(65002 65001)`이 AS_CONFED_SEQUENCE�
 
 ### 합병 시나리오
 
-회사 둘이 합쳐 각자 ASN이 있고 망을 한 AS로 묶어야 할 때 Confederation이 쓰인다. ASN을 하나로 통일하려면 모든 라우터의 `router bgp`와 모든 외부 피어의 `remote-as`를 한꺼번에 바꿔야 하고, 피어 쪽 설정은 우리가 못 바꾼다. Confederation은 이 변경을 늦춘다. 한 회사의 ASN을 confederation identifier로 쓰면 그쪽 외부 피어는 아무것도 안 바꿔도 된다. 다른 회사의 망은 새 sub-AS로 들어간다.
+회사 둘이 합쳐 각자 ASN이 있고 망을 한 AS로 묶어야 할 때 Confederation이 쓰인다. ASN을 하나로 통일하려면 모든 라우터의 `router bgp`와 모든 외부 피어의 `remote-as`를 한꺼번에 바꿔야 하고, 피어 쪽 설정은 우리가 못 바꾼다.
+
+Confederation은 이 변경을 늦춘다. 한 회사의 ASN을 confederation identifier로 쓰면 그쪽 외부 피어는 아무것도 안 바꿔도 된다.
+
+다른 회사의 망은 새 sub-AS로 들어간다.
 
 그쪽 외부 피어가 옛 ASN을 기대한다면 `local-as`로 맞출 수 있다. 랩 E에서 r3의 y 쪽 세션에 `local-as 65010 no-prepend replace-as`를 걸고 y는 `remote-as 65010`으로 바꿨다.
 
@@ -358,7 +410,9 @@ router bgp 65003
  neighbor 10.200.4.2 local-as 65010 no-prepend replace-as
 ```
 
-세션은 올라왔고 y의 `show bgp summary`에서 이웃 AS가 65010으로 보였다. 다만 y에서 본 AS_PATH의 첫 값은 여전히 `65000`이었다. 세션의 AS와 경로의 AS가 어긋난 상태라서, 상대가 AS_PATH 첫 값을 이웃 AS와 맞춰 보는 설정을 쓰면 문제가 될 수 있다. y에서는 거부되지 않았지만 상대 장비의 기본값에 따라 달라질 수 있어서 합병 전에 상대와 같이 확인해야 한다.
+세션은 올라왔고 y의 `show bgp summary`에서 이웃 AS가 65010으로 보였다. 다만 y에서 본 AS_PATH의 첫 값은 여전히 `65000`이었다.
+
+세션의 AS와 경로의 AS가 어긋난 상태라서, 상대가 AS_PATH 첫 값을 이웃 AS와 맞춰 보는 설정을 쓰면 문제가 될 수 있다. y에서는 거부되지 않았지만 상대 장비의 기본값에 따라 달라질 수 있어서 합병 전에 상대와 같이 확인해야 한다.
 
 Confederation을 영구 구조로 두면 sub-AS 번호 관리와 sub-AS 경계의 경로 숨김을 계속 떠안는다. 이행 수단으로 쓰고 ASN 통합 일정을 같이 잡는 쪽이 부담이 적다.
 
@@ -451,6 +505,8 @@ FRR 8.1에서는 `show bgp neighbors 10.255.0.13 advertised-routes`처럼 주소
 
 진동은 `Updates:` 두 값을 10초 간격으로 빼 보는 것이 가장 빨랐다. 로그에는 아무 흔적이 없고 `show bgp`로 한 번만 보면 평소 같은 테이블이 나온다. UPDATE가 계속 늘면 수신 쪽에 `debug bgp updates in`을 걸어 어떤 prefix가 오가는지 본다.
 
-관련 문서: 링크 장애가 BGP로 번지는 속도는 [BGP Graceful Restart와 BFD](BGP_Graceful_Restart_BFD_Convergence.md), 데이터센터에서 RR를 spine에 두는 구성은 [BGP EVPN VXLAN](BGP_EVPN_VXLAN_Datacenter.md)에 있다. MED와 local-preference를 건드리는 정책은 [BGP community와 라우팅 정책](BGP_Community_and_Routing_Policy.md)을 본다.
+관련 문서: 링크 장애가 BGP로 번지는 속도는 [BGP Graceful Restart와 BFD](BGP_Graceful_Restart_BFD_Convergence.md), 데이터센터에서 RR를 spine에 두는 구성은 [BGP EVPN VXLAN](BGP_EVPN_VXLAN_Datacenter.md)에 있다.
+
+MED와 local-preference를 건드리는 정책은 [BGP community와 라우팅 정책](BGP_Community_and_Routing_Policy.md)을 본다.
 
 RFC 4456(Route Reflection), RFC 5065(Confederation), RFC 7911(ADD-PATH), RFC 3345(영구 진동 사례), RFC 7964(진동 해법)를 기준으로 썼다.
