@@ -1,7 +1,7 @@
 ---
 title: 학습 및 보완 항목
 tags: [backend, database, cache, redis, aws, kubernetes, microservices, performance, architecture, design-patterns, testing]
-updated: 2026-09-20
+updated: 2026-12-22
 ---
 
 # 학습 및 보완 항목
@@ -18,11 +18,15 @@ updated: 2026-09-20
 
 **데이터베이스 & 캐싱**: DynamoDB, ElastiCache, DMS, DAX를 확인했다. DynamoDB는 인덱스 설계를 처음부터 맞춰야 한다. RDB처럼 쿼리를 나중에 추가하면 GSI 비용이 크게 늘어난다.
 
-**네트워킹 & 보안**: Transit Gateway, PrivateLink, WAF, Shield, ACM, Security Groups, NACLs, VPC Peering을 다뤘다. Security Group은 상태 추적(stateful)이라 인바운드를 허용하면 아웃바운드 응답이 자동 허용된다. NACLs는 상태 비추적(stateless)이라 양방향 모두 규칙이 필요하다. 이 차이를 모르고 NACLs만 열었다가 응답 패킷이 차단된 적이 있다.
+**네트워킹 & 보안**: Transit Gateway, PrivateLink, WAF, Shield, ACM, Security Groups, NACLs, VPC Peering을 다뤘다. Security Group은 상태 추적(stateful)이라 인바운드를 허용하면 아웃바운드 응답이 자동 허용된다. NACLs는 상태 비추적(stateless)이라 양방향 모두 규칙이 필요하다.
+
+이 차이를 모르고 NACLs만 열었다가 응답 패킷이 차단된 적이 있다.
 
 **스토리지 & 백업**: EBS, EFS, S3 Glacier, AWS Backup을 확인했다. S3 Glacier는 복구 시간이 표준 검색 기준 3~5시간이라 SLA가 있는 데이터에는 맞지 않는다.
 
-**모니터링 & 로깅**: X-Ray, CloudWatch Logs Insights, CloudWatch Alarms, AWS Config를 설정해봤다. Logs Insights 쿼리 문법이 처음에는 낯설다. `fields @timestamp, @message | filter @message like /ERROR/ | sort @timestamp desc | limit 50` 같은 기본 패턴부터 시작하는 게 빠르다.
+**모니터링 & 로깅**: X-Ray, CloudWatch Logs Insights, CloudWatch Alarms, AWS Config를 설정해봤다. Logs Insights 쿼리 문법이 처음에는 낯설다.
+
+`fields @timestamp, @message | filter @message like /ERROR/ | sort @timestamp desc | limit 50` 같은 기본 패턴부터 시작하는 게 빠르다.
 
 **배포 & CI/CD**: CodePipeline, CodeBuild, CodeDeploy, CodeCommit을 학습했다.
 
@@ -32,7 +36,7 @@ updated: 2026-09-20
 
 Cache-Aside, Write-Through, Write-Behind, 캐시 일관성, 캐시 무효화, 로컬 vs 분산 캐시를 실습했다.
 
-**Redis Cache-Aside 구현:**
+Redis로 Cache-Aside를 구현한 예시다.
 
 ```java
 @Service
@@ -65,7 +69,7 @@ public class UserService {
 
 Write-Behind를 쓸 때는 캐시가 내려가면 아직 DB에 반영 안 된 데이터가 날아간다. 결제, 재고 같은 데이터에는 쓰면 안 된다.
 
-**Caffeine 로컬 캐시 설정:**
+Caffeine 로컬 캐시는 최대 1,000개, 쓰기 후 5분 만료로 설정했다.
 
 ```java
 @Configuration
@@ -89,7 +93,7 @@ public class CacheConfig {
 
 Connection Pool, Optimistic Lock, Pessimistic Lock, 파티셔닝, 쿼리 최적화, N+1 문제, 격리 수준을 학습했다.
 
-**HikariCP 설정:**
+HikariCP 설정은 아래와 같다.
 
 ```yaml
 spring:
@@ -109,7 +113,7 @@ spring:
 
 `max-lifetime`은 MySQL의 `wait_timeout`(기본 8시간)보다 짧게 설정해야 한다. 그렇지 않으면 MySQL이 커넥션을 끊었는데 HikariCP는 살아있다고 착각해서 `Communications link failure`가 난다.
 
-**Optimistic Lock 사용:**
+Optimistic Lock은 엔티티에 `@Version` 필드를 두는 것으로 시작한다.
 
 ```java
 @Entity
@@ -152,7 +156,7 @@ Pessimistic Lock을 쓸 때는 락 획득 순서를 코드 전체에서 일관�
 
 Circuit Breaker, Retry, Timeout, Fallback, Health Check를 실습했다.
 
-**Resilience4j Circuit Breaker + Retry 설정:**
+Resilience4j로 Circuit Breaker와 Retry를 같이 설정한 예시다.
 
 ```yaml
 resilience4j:
@@ -193,7 +197,9 @@ public PaymentResponse paymentFallback(PaymentRequest request, Throwable e) {
 }
 ```
 
-Circuit Breaker와 Retry를 같이 쓸 때 어노테이션 순서가 실행 순서다. `@Retry`가 바깥, `@CircuitBreaker`가 안쪽이 돼야 Circuit Breaker가 Open일 때 Retry가 시도하지 않는다. 위 예시는 반대로 적혀 있는데, Resilience4j 어노테이션은 안쪽부터 적용되므로 `@CircuitBreaker`를 먼저 쓰면 Retry가 바깥에서 감싸는 구조가 된다.
+Circuit Breaker와 Retry를 같이 쓸 때 어노테이션 순서가 실행 순서다. `@Retry`가 바깥, `@CircuitBreaker`가 안쪽이 돼야 Circuit Breaker가 Open일 때 Retry가 시도하지 않는다.
+
+위 예시는 반대로 적혀 있는데, Resilience4j 어노테이션은 안쪽부터 적용되므로 `@CircuitBreaker`를 먼저 쓰면 Retry가 바깥에서 감싸는 구조가 된다.
 
 `record-exceptions`를 지정하지 않으면 모든 예외가 실패 카운트에 들어간다. 입력값 오류처럼 클라이언트 문제인 경우도 Circuit Breaker를 열어버릴 수 있다. `ignore-exceptions`에 비즈니스 예외를 반드시 넣어야 한다.
 
@@ -203,9 +209,7 @@ Fallback 메서드 시그니처는 원래 메서드와 파라미터가 같고 �
 
 TDD, Testcontainers 통합 테스트, Spring Cloud Contract 계약 테스트, k6 성능 테스트를 실습했다.
 
-**TDD — Red → Green → Refactor:**
-
-테스트를 먼저 쓰면 구현이 없는 상태에서 메서드 이름, 파라미터, 반환 타입을 결정하게 된다. 인터페이스 설계가 먼저 나온다는 게 핵심이다.
+TDD는 Red → Green → Refactor 순서로 진행한다. 테스트를 먼저 쓰면 구현이 없는 상태에서 메서드 이름, 파라미터, 반환 타입을 결정하게 된다. 인터페이스 설계가 먼저 나온다는 게 핵심이다.
 
 ```java
 // Red: 컴파일도 안 되는 테스트를 먼저 쓴다
@@ -261,9 +265,7 @@ void 충전_금액이_0이하면_예외가_발생한다() {
 
 처음에는 "구현도 없는데 테스트를 어떻게 써?" 하는 느낌이 강하다. 그게 정상이다. 컴파일 오류를 보면서 인터페이스를 결정하는 과정 자체가 TDD의 설계 단계다.
 
-**Testcontainers 통합 테스트:**
-
-목(Mock)으로 Repository 테스트를 짜면 JPA 엔티티 매핑, 커스텀 쿼리, 인덱스 누락 같은 문제는 잡히지 않는다. 실제 DB 컨테이너를 올려서 테스트해야 한다.
+Testcontainers로 통합 테스트를 짠다. 목(Mock)으로 Repository 테스트를 짜면 JPA 엔티티 매핑, 커스텀 쿼리, 인덱스 누락 같은 문제는 잡히지 않는다. 실제 DB 컨테이너를 올려서 테스트해야 한다.
 
 ```java
 @SpringBootTest
@@ -303,9 +305,7 @@ class UserRepositoryTest {
 
 여러 테스트 클래스에서 동일 컨테이너를 재사용하려면 `~/.testcontainers.properties`에 `testcontainers.reuse.enable=true`를 설정하고 컨테이너 선언에 `.withReuse(true)`를 붙인다. 단, 테스트 격리가 필요하다면 각 테스트에서 상태를 직접 정리해야 한다.
 
-**Spring Cloud Contract 계약 테스트:**
-
-API를 소비하는 쪽(Consumer)이 먼저 계약을 작성하고, 제공하는 쪽(Producer)이 그 계약을 만족하는지 테스트로 검증한다. Consumer가 응답에서 새 필드를 기대하면 Producer 계약 테스트가 배포 전에 먼저 실패한다.
+Spring Cloud Contract로 계약 테스트를 짠다. API를 소비하는 쪽(Consumer)이 먼저 계약을 작성하고, 제공하는 쪽(Producer)이 그 계약을 만족하는지 테스트로 검증한다. Consumer가 응답에서 새 필드를 기대하면 Producer 계약 테스트가 배포 전에 먼저 실패한다.
 
 ```groovy
 // consumer/src/test/resources/contracts/payment/get_payment_status.groovy
@@ -349,7 +349,7 @@ public abstract class PaymentContractBase {
 
 `build.gradle`에 Spring Cloud Contract Verifier 플러그인을 추가하면 Groovy 계약 파일로부터 테스트 코드가 생성된다. Consumer 팀이 계약 파일로 PR을 열고, Producer 팀이 그 계약을 통과할 때까지 코드를 수정하는 흐름이 실무에서 자주 쓰인다. 구두 합의나 Swagger 문서 대신 코드가 계약 역할을 한다.
 
-**k6 성능 테스트:**
+k6 성능 테스트 스크립트는 아래와 같다.
 
 ```javascript
 import http from 'k6/http';
