@@ -1,15 +1,21 @@
 ---
 title: Caddy 서브도메인 라우팅과 와일드카드 인증서 실무
 tags: [web-server, dns, encryption]
-updated: 2026-10-28
+updated: 2026-12-22
 ---
 
 # Caddy 서브도메인 라우팅과 와일드카드 인증서 실무
 ## 왜 Caddy에서 서브도메인이 까다로운가
 
-Nginx에서 서브도메인은 그냥 `server_name`만 바꿔주면 끝나는 작업이다. Caddy는 HTTPS가 자동이라는 점이 오히려 서브도메인 운영에서 발목을 잡는다. 사이트 블록 하나당 인증서가 자동으로 붙는데, 와일드카드를 쓰려는 순간 갑자기 DNS 프로바이더 모듈을 직접 빌드해야 하고, 멀티테넌트 SaaS에서 고객이 자기 도메인을 붙여오면 그건 또 다른 메커니즘(On-Demand TLS)을 써야 한다. 이 세 갈래(서브도메인 정적 분기 / 와일드카드 / On-Demand)를 헷갈리면 인증서 발급이 무한 루프를 돌거나 Let's Encrypt rate limit에 걸려서 한참을 기다려야 한다.
+Nginx에서 서브도메인은 그냥 `server_name`만 바꿔주면 끝나는 작업이다. Caddy는 HTTPS가 자동이라는 점이 오히려 서브도메인 운영에서 발목을 잡는다.
 
-이 문서는 Caddyfile에서 서브도메인을 다루는 패턴을 정적인 것부터 동적 SaaS 호스팅까지 순서대로 다룬다. 서브도메인과 와일드카드 인증서 자체의 원리(DNS 레코드, SAN, 와일드카드가 한 라벨만 덮는 규칙)는 [서브도메인](../../Network/Domain/Subdomain.md) 문서에 있고, 여기서는 Caddy가 그 위에서 어떻게 동작하는지만 적는다. Caddy의 ACME 전반은 [Caddy SSL/TLS 심화](SSL_TLS.md)를 같이 보면 된다.
+사이트 블록 하나당 인증서가 자동으로 붙는데, 와일드카드를 쓰려는 순간 갑자기 DNS 프로바이더 모듈을 직접 빌드해야 하고, 멀티테넌트 SaaS에서 고객이 자기 도메인을 붙여오면 그건 또 다른 메커니즘(On-Demand TLS)을 써야 한다.
+
+이 세 갈래(서브도메인 정적 분기 / 와일드카드 / On-Demand)를 헷갈리면 인증서 발급이 무한 루프를 돌거나 Let's Encrypt rate limit에 걸려서 한참을 기다려야 한다.
+
+이 문서는 Caddyfile에서 서브도메인을 다루는 패턴을 정적인 것부터 동적 SaaS 호스팅까지 순서대로 다룬다.
+
+서브도메인과 와일드카드 인증서 자체의 원리(DNS 레코드, SAN, 와일드카드가 한 라벨만 덮는 규칙)는 [서브도메인](../../Network/Domain/Subdomain.md) 문서에 있고, 여기서는 Caddy가 그 위에서 어떻게 동작하는지만 적는다. Caddy의 ACME 전반은 [Caddy SSL/TLS 심화](SSL_TLS.md)를 같이 보면 된다.
 
 세 갈래는 인증서를 언제 받는지, DNS 모듈이 필요한지에서 갈린다. 아래 그림은 요구 조건에서 방식을 고르는 순서다.
 
@@ -75,7 +81,11 @@ flowchart LR
 
 정확히 일치하는 호스트가 와일드카드보다 먼저 선택된다. `api.example.com`과 `*.example.com` 블록을 같이 두고 `caddy adapt`를 돌리면 JSON의 route 순서가 `api.example.com`, `*.example.com` 순으로 나온다.
 
-한 가지는 직접 확인하고 나서야 알았다. 와일드카드는 한 라벨만 덮기 때문에 `a.b.example.test`로 들어온 요청은 `*.example.test` 블록에 걸리지 않는다. 이때 Caddy는 에러를 내지 않고 빈 본문의 200을 돌려준다. HTTP로 시험했을 때의 결과이고, HTTPS에서는 인증서가 없어 핸드셰이크 단계에서 먼저 실패한다. 이 방식의 장점은 사이트별로 인증서가 자동 발급되고, 설정이 깔끔하게 분리된다는 점이다. 단점은 서브도메인이 10개, 20개 늘어나면 Caddyfile이 길어지고, 새 서브도메인을 추가할 때마다 reload가 필요하다는 것이다.
+한 가지는 직접 확인하고 나서야 알았다. 와일드카드는 한 라벨만 덮기 때문에 `a.b.example.test`로 들어온 요청은 `*.example.test` 블록에 걸리지 않는다.
+
+이때 Caddy는 에러를 내지 않고 빈 본문의 200을 돌려준다. HTTP로 시험했을 때의 결과이고, HTTPS에서는 인증서가 없어 핸드셰이크 단계에서 먼저 실패한다.
+
+이 방식의 장점은 사이트별로 인증서가 자동 발급되고, 설정이 깔끔하게 분리된다는 점이다. 단점은 서브도메인이 10개, 20개 늘어나면 Caddyfile이 길어지고, 새 서브도메인을 추가할 때마다 reload가 필요하다는 것이다.
 
 서브도메인 개수가 5~10개 수준이고 자주 바뀌지 않으면 이 패턴이 가장 안전하다. 인증서도 도메인별로 따로 관리되므로 한 도메인 발급이 실패해도 다른 도메인은 영향을 받지 않는다.
 
@@ -89,7 +99,9 @@ api.example.com, api-v2.example.com, internal-api.example.com {
 }
 ```
 
-라우팅은 한 블록이 처리하지만 인증서는 하나로 합쳐지지 않는다. `tls internal`을 붙여 같은 구성을 실제로 기동해 보면 호스트마다 인증서가 한 장씩, 모두 세 장이 만들어지고 각 인증서의 SAN에는 자기 이름 하나만 들어 있다. "SAN에 세 도메인이 모두 들어간 인증서 한 장"으로 알려진 경우가 많은데 이 확인 결과와 다르다. 발급자가 ACME일 때의 로그는 이 환경에서 재현하지 못했으니, 운영에서 처음 적용할 때는 발급 로그에서 `identifier`가 몇 개 찍히는지 한 번 센다.
+라우팅은 한 블록이 처리하지만 인증서는 하나로 합쳐지지 않는다. `tls internal`을 붙여 같은 구성을 실제로 기동해 보면 호스트마다 인증서가 한 장씩, 모두 세 장이 만들어지고 각 인증서의 SAN에는 자기 이름 하나만 들어 있다.
+
+"SAN에 세 도메인이 모두 들어간 인증서 한 장"으로 알려진 경우가 많은데 이 확인 결과와 다르다. 발급자가 ACME일 때의 로그는 이 환경에서 재현하지 못했으니, 운영에서 처음 적용할 때는 발급 로그에서 `identifier`가 몇 개 찍히는지 한 번 센다.
 
 호스트 이름마다 한 번씩 발급이 일어난다는 사실은 rate limit 계산에 직접 들어간다. 호스트가 많아질수록 와일드카드로 가는 이유가 여기에 있다.
 
@@ -132,7 +144,11 @@ http://*.api.example.test:8081 {
 
 `Host: t.api.example.test`로 요청하면 `l0=test l1=example l2=api l3=t`가 나온다. `*.api.example.com`처럼 라벨이 4개인 구조에서는 와일드카드 위치가 `{labels.3}`이다.
 
-실수하기 쉬운 부분이 있다. 정규식으로 호스트를 잡는 매처는 `host_regexp`가 아니다. 이 이름의 매처는 없고, `caddy adapt`는 `module not registered: http.matchers.host_regexp`로 죽는다. Host 헤더를 정규식으로 잡으려면 `header_regexp`를 쓴다. 캡처 그룹은 `{re.<이름>.<그룹>}` 형태로 꺼낸다. 또 `header_up`은 `reverse_proxy` 블록 안의 서브지시어라서 `handle` 바로 아래에 쓰면 안 된다.
+실수하기 쉬운 부분이 있다. 정규식으로 호스트를 잡는 매처는 `host_regexp`가 아니다.
+
+이 이름의 매처는 없고, `caddy adapt`는 `module not registered: http.matchers.host_regexp`로 죽는다. Host 헤더를 정규식으로 잡으려면 `header_regexp`를 쓴다.
+
+캡처 그룹은 `{re.<이름>.<그룹>}` 형태로 꺼낸다. 또 `header_up`은 `reverse_proxy` 블록 안의 서브지시어라서 `handle` 바로 아래에 쓰면 안 된다.
 
 ```caddy
 *.example.com {
@@ -150,11 +166,17 @@ http://*.api.example.test:8081 {
 }
 ```
 
-슬러그 형식 검증이 필요 없으면 `{labels.2}`로 충분하고, 형식을 강제하려면 정규식이 낫다. 로컬에서 같은 구조로 `Host`를 바꿔 보내면 `acme`는 통과하고, 대문자가 섞인 `A`와 두 글자짜리 `ab`는 400이 나왔다. 정규식이 `{2,30}`으로 3글자 이상을 요구하기 때문이다. 포트가 붙은 Host(`:8081`)로 시험할 때는 정규식 끝에 `(:\d+)?`를 넣어야 하는데, 운영의 443에서는 Host에 포트가 붙지 않으니 필요 없다.
+슬러그 형식 검증이 필요 없으면 `{labels.2}`로 충분하고, 형식을 강제하려면 정규식이 낫다. 로컬에서 같은 구조로 `Host`를 바꿔 보내면 `acme`는 통과하고, 대문자가 섞인 `A`와 두 글자짜리 `ab`는 400이 나왔다.
+
+정규식이 `{2,30}`으로 3글자 이상을 요구하기 때문이다. 포트가 붙은 Host(`:8081`)로 시험할 때는 정규식 끝에 `(:\d+)?`를 넣어야 하는데, 운영의 443에서는 Host에 포트가 붙지 않으니 필요 없다.
 
 ## DNS-01 챌린지와 와일드카드 인증서
 
-`*.example.com` 같은 와일드카드는 Let's Encrypt에서 HTTP-01 챌린지로 받을 수 없다. 와일드카드는 무조건 DNS-01이다. 챌린지와 와일드카드 SAN의 원리는 [서브도메인](../../Network/Domain/Subdomain.md)의 와일드카드 인증서 절에 있다. Caddy에서 달라지는 것은 DNS API를 부르는 주체가 Caddy라는 점이다. Caddy가 `_acme-challenge.example.com` TXT 레코드를 DNS 프로바이더 API로 만들고, ACME 서버가 그걸 조회해서 소유권을 확인한다.
+`*.example.com` 같은 와일드카드는 Let's Encrypt에서 HTTP-01 챌린지로 받을 수 없다. 와일드카드는 무조건 DNS-01이다.
+
+챌린지와 와일드카드 SAN의 원리는 [서브도메인](../../Network/Domain/Subdomain.md)의 와일드카드 인증서 절에 있다. Caddy에서 달라지는 것은 DNS API를 부르는 주체가 Caddy라는 점이다.
+
+Caddy가 `_acme-challenge.example.com` TXT 레코드를 DNS 프로바이더 API로 만들고, ACME 서버가 그걸 조회해서 소유권을 확인한다.
 
 ```mermaid
 sequenceDiagram
@@ -207,9 +229,15 @@ xcaddy build \
 }
 ```
 
-모듈 없는 빌드에서 이 파일을 `caddy adapt`하면 `module not registered: dns.providers.cloudflare`에서 멈춘다. `dns` 줄을 빼고 `propagation_*`만 남기면 `requires a DNS provider`라는 에러가 나는데, 두 옵션이 DNS 챌린지 전용이라는 뜻이다. 즉 이 블록의 구문은 모듈이 있는 빌드에서만 끝까지 검증된다. 검증 못 한 부분은 Caddy 공식 문서의 `tls` 지시어 설명과 대조했다.
+모듈 없는 빌드에서 이 파일을 `caddy adapt`하면 `module not registered: dns.providers.cloudflare`에서 멈춘다. `dns` 줄을 빼고 `propagation_*`만 남기면 `requires a DNS provider`라는 에러가 나는데, 두 옵션이 DNS 챌린지 전용이라는 뜻이다.
 
-두 옵션의 의미는 이름과 달리 헷갈리기 쉽다. 공식 문서 기준으로 `propagation_delay`는 TXT 전파 확인을 시작하기 전에 기다리는 시간이고 기본값은 0이다. `propagation_timeout`은 TXT가 보일 때까지 기다리는 상한이고 기본값은 2분이며, `-1`이면 전파 확인 자체를 건너뛴다. `propagation_delay`를 "ACME 서버가 조회하기 전의 대기"로 읽기 쉬운데, 정확히는 Caddy 자신의 확인 시작 전 대기다. Caddy가 확인을 하므로 대부분은 기본값으로 충분하다. 사내 DNS를 쓰거나 split-horizon 구성이라 Caddy가 보는 리졸버와 ACME 서버가 보는 값이 다를 때는 `resolvers 1.1.1.1`처럼 확인용 리졸버를 지정한다.
+즉 이 블록의 구문은 모듈이 있는 빌드에서만 끝까지 검증된다. 검증 못 한 부분은 Caddy 공식 문서의 `tls` 지시어 설명과 대조했다.
+
+두 옵션의 의미는 이름과 달리 헷갈리기 쉽다. 공식 문서 기준으로 `propagation_delay`는 TXT 전파 확인을 시작하기 전에 기다리는 시간이고 기본값은 0이다.
+
+`propagation_timeout`은 TXT가 보일 때까지 기다리는 상한이고 기본값은 2분이며, `-1`이면 전파 확인 자체를 건너뛴다. `propagation_delay`를 "ACME 서버가 조회하기 전의 대기"로 읽기 쉬운데, 정확히는 Caddy 자신의 확인 시작 전 대기다.
+
+Caddy가 확인을 하므로 대부분은 기본값으로 충분하다. 사내 DNS를 쓰거나 split-horizon 구성이라 Caddy가 보는 리졸버와 ACME 서버가 보는 값이 다를 때는 `resolvers 1.1.1.1`처럼 확인용 리졸버를 지정한다.
 
 API 토큰 권한 설정도 까다롭다. `caddy-dns/cloudflare` README는 `Zone.Zone:Read`와 `Zone.DNS:Edit`를 요구한다. 이걸 빼먹으면 발급은 시도하는데 TXT 레코드를 못 만들어서 재시도만 반복한다. 로그에 `403 Forbidden`이 찍히면 토큰 권한부터 확인한다.
 
@@ -241,7 +269,11 @@ Caddy는 사이트 블록마다 따로 인증서를 받는 게 기본이다. 와
 
 한 블록 안에서 와일드카드로 받은 인증서를 모든 서브도메인이 공유한다. 발급이 1회로 끝나서 호스트 수에 비례하던 rate limit 부담이 사라진다. 단점은 블록 하나가 거대해지고, 한 서브도메인에만 특수한 설정(별도 미들웨어, 다른 timeout)을 넣기 어렵다는 점이다.
 
-서브도메인별로 블록을 나누면서도 와일드카드 한 장을 쓰고 싶으면 같은 `tls` 설정을 가진 블록을 나란히 둔다. `*.example.test`와 `api.example.test`를 둘 다 `tls internal`로 두고 기동하면 인증서 디렉토리에 `wildcard_.example.test` 한 장만 생기고 `api.example.test` 전용 인증서는 생기지 않는다. `caddy adapt` 결과에서도 두 호스트가 automation policy 하나의 `subjects`에 같이 들어간다. 이 확인은 `tls internal`로 한 것이고, 각 블록의 `tls` 설정이 다르면 policy가 갈라진다. 그래서 DNS 설정을 넣을 때는 블록마다 같은 `tls { dns ... }`를 반복해야 한다.
+서브도메인별로 블록을 나누면서도 와일드카드 한 장을 쓰고 싶으면 같은 `tls` 설정을 가진 블록을 나란히 둔다. `*.example.test`와 `api.example.test`를 둘 다 `tls internal`로 두고 기동하면 인증서 디렉토리에 `wildcard_.example.test` 한 장만 생기고 `api.example.test` 전용 인증서는 생기지 않는다.
+
+`caddy adapt` 결과에서도 두 호스트가 automation policy 하나의 `subjects`에 같이 들어간다.
+
+이 확인은 `tls internal`로 한 것이고, 각 블록의 `tls` 설정이 다르면 policy가 갈라진다. 그래서 DNS 설정을 넣을 때는 블록마다 같은 `tls { dns ... }`를 반복해야 한다.
 
 ## On-Demand TLS — 고객 커스텀 도메인
 
@@ -262,7 +294,11 @@ https:// {
 }
 ```
 
-예전 글에는 `ask` 아래에 `interval 2m`, `burst 5`를 같이 쓰는 예가 많다. v2.11.2에서는 `the on_demand_tls 'interval' option is no longer supported, remove it from your config`로 adapt가 실패한다. 공식 문서도 두 옵션을 쓰지 말라고 안내한다. 지금 `on_demand_tls`에 남은 서브지시어는 `ask`와 `permission`(자체 모듈로 허용 여부를 판단하는 확장 지점)이다. 발급 빈도 제어는 `ask` 쪽 로직에서 해야 한다.
+예전 글에는 `ask` 아래에 `interval 2m`, `burst 5`를 같이 쓰는 예가 많다. v2.11.2에서는 `the on_demand_tls 'interval' option is no longer supported, remove it from your config`로 adapt가 실패한다.
+
+공식 문서도 두 옵션을 쓰지 말라고 안내한다. 지금 `on_demand_tls`에 남은 서브지시어는 `ask`와 `permission`(자체 모듈로 허용 여부를 판단하는 확장 지점)이다.
+
+발급 빈도 제어는 `ask` 쪽 로직에서 해야 한다.
 
 첫 TLS 핸드셰이크가 들어온 뒤의 순서는 이렇다. 핸드셰이크가 발급 완료까지 대기한다는 점을 보면 된다.
 
@@ -310,7 +346,11 @@ app.get('/check-domain', async (req, res) => {
 
 `ask`를 절대 빼면 안 된다. 빼면 누구나 임의의 도메인으로 핸드셰이크를 시도해서 우리 Caddy가 그 도메인으로 발급을 시도하게 만들 수 있다. 공격자가 무작위 도메인 수천 개로 핸드셰이크를 던지면 계정 단위 한도(주문 수, 검증 실패 수)가 소진되고 정상 고객 도메인의 발급도 같이 막힌다. 한도 수치는 트러블슈팅 절에 출처와 함께 적었다.
 
-첫 핸드셰이크는 발급이 끝날 때까지 기다린다. 로컬 `tls internal` 발급자로 재면 수십 ms이지만 ACME는 CA 왕복과 챌린지 검증이 들어가서 이보다 훨씬 길다. 사용자 입장에서는 "사이트가 멈췄다"로 느껴진다. 운영에서는 고객이 도메인을 등록하는 시점에 백엔드에서 먼저 핸드셰이크를 시뮬레이션해서 인증서를 미리 받아두는 워밍업 작업을 하는 게 좋다. 백엔드에서 `curl https://shop.customer.com -k`를 한 번 쳐도 Caddy가 발급을 시작한다.
+첫 핸드셰이크는 발급이 끝날 때까지 기다린다. 로컬 `tls internal` 발급자로 재면 수십 ms이지만 ACME는 CA 왕복과 챌린지 검증이 들어가서 이보다 훨씬 길다.
+
+사용자 입장에서는 "사이트가 멈췄다"로 느껴진다. 운영에서는 고객이 도메인을 등록하는 시점에 백엔드에서 먼저 핸드셰이크를 시뮬레이션해서 인증서를 미리 받아두는 워밍업 작업을 하는 게 좋다.
+
+백엔드에서 `curl https://shop.customer.com -k`를 한 번 쳐도 Caddy가 발급을 시작한다.
 
 ## ask 엔드포인트가 죽으면 어떻게 되는가
 
@@ -375,11 +415,21 @@ app.get('/check-domain', async (req, res) => {
 
 ## On-Demand 무한 발급 사고 사례
 
-`ask` 엔드포인트의 검증 로직이 잘못 짜여서 모든 도메인에 200을 돌려주게 된 경우를 생각해 보면 구조가 잘 보인다. 그 상태에서 봇이 임의 도메인으로 핸드셰이크를 던지면 Caddy는 요청이 오는 대로 발급을 시도한다. 도메인 소유권을 증명하지 못하니 챌린지는 실패하고, 그 실패가 계정 단위로 쌓여서 Let's Encrypt 한도에 걸린다. 정상 고객이 새로 도메인을 등록해도 발급이 안 된다.
+`ask` 엔드포인트의 검증 로직이 잘못 짜여서 모든 도메인에 200을 돌려주게 된 경우를 생각해 보면 구조가 잘 보인다. 그 상태에서 봇이 임의 도메인으로 핸드셰이크를 던지면 Caddy는 요청이 오는 대로 발급을 시도한다.
 
-한도에 걸리면 "일주일 가까이 풀리지 않는다"고들 하지만 정확하지 않다. Let's Encrypt 공식 문서 기준으로 검증 실패 한도는 12분마다 1건씩 회복되고, 등록 도메인당 인증서 한도는 202분마다 1건씩 회복된다. 한 번에 막히는 것이 아니라 한도를 다 쓴 만큼 천천히 풀리는 구조다. 반면 같은 식별자 조합의 중복 발급 한도는 34시간에 1건씩 회복되고 예외 신청도 받지 않는다. 수치의 출처는 [Let's Encrypt Rate Limits](https://letsencrypt.org/docs/rate-limits/)다.
+도메인 소유권을 증명하지 못하니 챌린지는 실패하고, 그 실패가 계정 단위로 쌓여서 Let's Encrypt 한도에 걸린다. 정상 고객이 새로 도메인을 등록해도 발급이 안 된다.
 
-이걸 방지하려면 `ask`에서 허용 목록 검증을 엄격하게 해야 한다. 글로벌 옵션의 `interval`과 `burst`를 보수적으로 잡으라는 조언이 있지만 지금 버전에는 그 옵션이 없다. 대신 `ask` 안에서 같은 도메인에 대한 요청 빈도를 세거나, 등록 후 일정 시간이 지나지 않은 도메인은 거절하는 식으로 직접 제한한다. Caddy 자체의 보호 장치로는 계정당 10초에 10회라는 내부 속도 제한이 있다고 공식 문서가 적는데, 이건 폭주를 늦출 뿐 허용 목록을 대신하지 못한다.
+한도에 걸리면 "일주일 가까이 풀리지 않는다"고들 하지만 정확하지 않다. Let's Encrypt 공식 문서 기준으로 검증 실패 한도는 12분마다 1건씩 회복되고, 등록 도메인당 인증서 한도는 202분마다 1건씩 회복된다.
+
+한 번에 막히는 것이 아니라 한도를 다 쓴 만큼 천천히 풀리는 구조다. 반면 같은 식별자 조합의 중복 발급 한도는 34시간에 1건씩 회복되고 예외 신청도 받지 않는다.
+
+수치의 출처는 [Let's Encrypt Rate Limits](https://letsencrypt.org/docs/rate-limits/)다.
+
+이걸 방지하려면 `ask`에서 허용 목록 검증을 엄격하게 해야 한다. 글로벌 옵션의 `interval`과 `burst`를 보수적으로 잡으라는 조언이 있지만 지금 버전에는 그 옵션이 없다.
+
+대신 `ask` 안에서 같은 도메인에 대한 요청 빈도를 세거나, 등록 후 일정 시간이 지나지 않은 도메인은 거절하는 식으로 직접 제한한다.
+
+Caddy 자체의 보호 장치로는 계정당 10초에 10회라는 내부 속도 제한이 있다고 공식 문서가 적는데, 이건 폭주를 늦출 뿐 허용 목록을 대신하지 못한다.
 
 한 CA가 막혀도 다른 CA로 넘어가는 폴백은 기본으로 들어 있다. Caddy는 Let's Encrypt와 ZeroSSL을 순서대로 시도한다. 다만 ZeroSSL에도 자체 한도가 있어서 근본 대책은 못 된다.
 
@@ -408,7 +458,13 @@ flowchart LR
     end
 ```
 
-계산을 해 보면 위험이 바로 보인다. 같은 호스트 `shop.example.com` 하나에 대해 Caddy가 3대이고 storage가 따로면 배포 한 번에 최대 3장이 나온다. 컨테이너를 볼륨 없이 띄우면 재시작할 때마다 로컬 인증서가 사라지니, 롤링 배포를 두 번만 해도 6장이다. 같은 식별자 조합의 한도가 7일에 5장이고 회복이 34시간에 1장이므로(출처: [Let's Encrypt Rate Limits](https://letsencrypt.org/docs/rate-limits/)), 그 시점부터 해당 호스트는 새 인증서를 받지 못한다. 이전 인증서가 만료 전이면 증상이 안 나타나고, 갱신 시기에 한꺼번에 터지기 때문에 원인을 찾기 어렵다.
+계산을 해 보면 위험이 바로 보인다. 같은 호스트 `shop.example.com` 하나를 Caddy 3대가 받는데 storage가 따로면 배포 한 번에 최대 3장이 나온다.
+
+컨테이너를 볼륨 없이 띄우면 재시작할 때마다 로컬 인증서가 사라지니, 롤링 배포를 두 번만 해도 6장이다.
+
+같은 식별자 조합의 한도가 7일에 5장이고 회복이 34시간에 1장이므로(출처: [Let's Encrypt Rate Limits](https://letsencrypt.org/docs/rate-limits/)), 그 시점부터 해당 호스트는 새 인증서를 받지 못한다.
+
+이전 인증서가 만료 전이면 증상이 안 나타나고, 갱신 시기에 한꺼번에 터지기 때문에 원인을 찾기 어렵다.
 
 공식 문서는 같은 storage를 쓰는 Caddy 인스턴스들이 자동으로 자원을 공유하고 클러스터로서 인증서 관리를 조율한다고 설명한다. 이 동작은 `tls internal` 발급자로 직접 확인했다. 같은 Caddyfile로 인스턴스 두 개를 서로 다른 포트에 띄웠다.
 
@@ -417,7 +473,11 @@ flowchart LR
 | storage 분리 | `2448E52C...` | `96790299...` | 1 / 1 |
 | storage 공유 | `9903E3BE...` | `9903E3BE...` | 1 / 0 |
 
-분리하면 시리얼이 다르고 둘 다 발급했다. 공유하면 B는 발급 로그가 0회였고 A가 만든 인증서를 그대로 내보냈다. 이 시험은 발급자가 ACME가 아니라 internal이고, A를 먼저 띄운 뒤 B를 띄웠기 때문에 두 인스턴스가 동시에 발급을 시도할 때의 경합은 보지 않았다. 동시 발급은 로그에서 `acquiring lock`, `lock acquired`, `releasing lock`이 식별자마다 찍히는 것까지만 확인했고, 락이 인스턴스 사이에서 충돌을 막는지는 공식 문서의 설명을 따른다.
+분리하면 시리얼이 다르고 둘 다 발급했다. 공유하면 B는 발급 로그가 0회였고 A가 만든 인증서를 그대로 내보냈다.
+
+이 시험은 발급자가 ACME가 아니라 internal이고, A를 먼저 띄운 뒤 B를 띄웠기 때문에 두 인스턴스가 동시에 발급을 시도할 때의 경합은 보지 않았다.
+
+동시 발급은 로그에서 `acquiring lock`, `lock acquired`, `releasing lock`이 식별자마다 찍히는 것까지만 확인했고, 락이 인스턴스 사이에서 충돌을 막는지는 공식 문서의 설명을 따른다.
 
 공유 방법은 글로벌 옵션의 `storage`다.
 
@@ -431,7 +491,9 @@ shop.example.com {
 }
 ```
 
-`caddy adapt` 결과에서 `storage`가 `{"module": "file_system", "root": "/mnt/caddy-shared"}`로 나오는 것까지 확인했다. 기본 빌드에는 `file_system` 모듈만 있다. 이 경로를 NFS 같은 공유 볼륨으로 잡으면 되지만, 락을 파일로 구현하므로 파일 락이 제대로 동작하는 볼륨인지 먼저 따져야 한다. Redis, Consul, S3 같은 외부 저장소를 쓰려면 해당 storage 모듈을 xcaddy로 같이 빌드한다.
+`caddy adapt` 결과에서 `storage`가 `{"module": "file_system", "root": "/mnt/caddy-shared"}`로 나오는 것까지 확인했다. 기본 빌드에는 `file_system` 모듈만 있다.
+
+이 경로를 NFS 같은 공유 볼륨으로 잡으면 되지만, 락을 파일로 구현하므로 파일 락이 제대로 동작하는 볼륨인지 먼저 따져야 한다. Redis, Consul, S3 같은 외부 저장소를 쓰려면 해당 storage 모듈을 xcaddy로 같이 빌드한다.
 
 공유 storage가 있어도 HTTP-01 검증 요청이 로드밸런서에서 어느 인스턴스로 가는지는 따로 확인해야 하는 문제인데, 이 환경에서는 재현하지 못해서 다루지 않는다.
 
@@ -472,9 +534,13 @@ flowchart TD
 }
 ```
 
-`header_up`은 Caddy가 백엔드로 요청을 보낼 때 헤더를 설정하는 지시어다. 클라이언트가 `X-Tenant: admin`을 직접 보내도 되는지 직접 확인했다. `Host: acme.example.test`에 `X-Tenant: admin`을 같이 보내고 백엔드가 받은 헤더를 찍어 보니, `request_header -X-Tenant` 없이 `header_up X-Tenant {re.tenant.slug}`만 써도 값이 `["acme"]` 하나로 덮어써져 있었다. 클라이언트가 보낸 값이 따로 남지 않는다.
+`header_up`은 Caddy가 백엔드로 요청을 보낼 때 헤더를 설정하는 지시어다. 클라이언트가 `X-Tenant: admin`을 직접 보내도 되는지 직접 확인했다.
 
-그래도 `request_header -X-Tenant`를 먼저 두는 편이 의도가 분명하다. 나중에 `header_up`을 `header_up +X-Tenant`처럼 추가형으로 바꾸는 사람이 생기면 덮어쓰기가 사라지고 클라이언트 값이 같이 전달되기 때문이다. 백엔드는 항상 `X-Tenant`를 Caddy에서만 받는다고 가정해야 하고, Caddy를 거치지 않고 백엔드에 직접 닿는 경로가 열려 있으면 이 헤더 전체를 믿을 수 없다.
+`Host: acme.example.test`에 `X-Tenant: admin`을 같이 보내고 백엔드가 받은 헤더를 찍어 보니, `request_header -X-Tenant` 없이 `header_up X-Tenant {re.tenant.slug}`만 써도 값이 `["acme"]` 하나로 덮어써져 있었다. 클라이언트가 보낸 값이 따로 남지 않는다.
+
+그래도 `request_header -X-Tenant`를 먼저 두는 편이 의도가 분명하다. 나중에 `header_up`을 `header_up +X-Tenant`처럼 추가형으로 바꾸는 사람이 생기면 덮어쓰기가 사라지고 클라이언트 값이 같이 전달되기 때문이다.
+
+백엔드는 항상 `X-Tenant`를 Caddy에서만 받는다고 가정해야 하고, Caddy를 거치지 않고 백엔드에 직접 닿는 경로가 열려 있으면 이 헤더 전체를 믿을 수 없다.
 
 ```caddy
 handle @valid {
@@ -514,7 +580,11 @@ www.example.com, *.example.com {
 }
 ```
 
-apex는 따로 처리해서 www로 리다이렉트하고, www와 와일드카드를 한 블록에 묶는다. 이 패턴이 SaaS에서 가장 흔하다. 위 설정에서 `tls { dns ... }` 줄만 빼고 `caddy adapt`한 결과는 정상이었다. 단, `@app` 정규식은 `www`도 슬러그 `www`로 잡으므로 `@www` 핸들이 반드시 위에 있어야 한다. `handle`이 첫 매치만 실행하기 때문에 순서가 바뀌면 `www`가 테넌트로 넘어간다.
+apex는 따로 처리해서 www로 리다이렉트하고, www와 와일드카드를 한 블록에 묶는다. 이 패턴이 SaaS에서 가장 흔하다.
+
+위 설정에서 `tls { dns ... }` 줄만 빼고 `caddy adapt`한 결과는 정상이었다. 단, `@app` 정규식은 `www`도 슬러그 `www`로 잡으므로 `@www` 핸들이 반드시 위에 있어야 한다.
+
+`handle`이 첫 매치만 실행하기 때문에 순서가 바뀌면 `www`가 테넌트로 넘어간다.
 
 반대로 www를 apex로 합치고 싶으면 방향만 바꾼다.
 
@@ -528,7 +598,7 @@ example.com, *.example.com {
 }
 ```
 
-이때 함정이 있다. 앞에서 확인했듯 `example.com, *.example.com`은 인증서가 두 장이고, DNS-01 챌린지가 두 이름 각각에 대해 통과해야 한다. apex만 다른 DNS 운영사에 맡기고 서브도메인은 자체 운영하는 식으로 분리되어 있으면 한쪽만 발급에 실패한다. 한쪽이 실패해도 다른 쪽은 발급될 수 있으니, 발급 로그에서 어느 `identifier`가 막혔는지 확인한다.
+이때 함정이 있다. 앞에서 확인했듯 `example.com, *.example.com`은 인증서가 두 장이고, DNS-01 챌린지를 두 이름 모두 통과해야 한다. apex만 다른 DNS 운영사에 맡기고 서브도메인은 자체 운영하는 식으로 분리되어 있으면 한쪽만 발급에 실패한다. 한쪽이 실패해도 다른 쪽은 발급될 수 있으니, 발급 로그에서 어느 `identifier`가 막혔는지 확인한다.
 
 ## 로컬 개발에서 와일드카드 자체 서명 인증서
 
@@ -586,7 +656,11 @@ Cloudflare를 DNS 프로바이더로 쓰면서 동시에 프록시 모드(주황
 
 **DNS-01 챌린지의 경우**: 프록시 모드와 무관하게 동작한다. Caddy가 Cloudflare API로 TXT 레코드를 만들고 ACME 서버가 그걸 조회하는 방식이라 트래픽 경로와 상관없다.
 
-**On-Demand TLS와 프록시 모드**: 고객 커스텀 도메인을 받는 SaaS에서, 고객이 자기 도메인을 프록시 모드로 우리 origin에 연결하면 ACME 서버의 검증이 우리 서버가 아닌 Cloudflare 쪽으로 간다. 우리 Caddy가 발급을 시도하는 도메인이 우리 IP를 직접 가리키지 않는 셈이다. 이 경우 발급이 실패를 반복하고, 그 실패가 계정 단위 검증 실패 한도(식별자당 시간당 5회)에 쌓인다. 고객에게는 DNS only(회색 구름)로 우리 origin을 가리키도록 요청하는 쪽이 안전하다. 검증 실패 한도 수치의 출처는 [Let's Encrypt Rate Limits](https://letsencrypt.org/docs/rate-limits/)다.
+**On-Demand TLS와 프록시 모드**: 고객 커스텀 도메인을 받는 SaaS에서, 고객이 자기 도메인을 프록시 모드로 우리 origin에 연결하면 ACME 서버의 검증이 우리 서버가 아닌 Cloudflare 쪽으로 간다.
+
+우리 Caddy가 발급을 시도하는 도메인이 우리 IP를 직접 가리키지 않는 셈이다. 이 경우 발급이 실패를 반복하고, 그 실패가 계정 단위 검증 실패 한도(식별자당 시간당 5회)에 쌓인다.
+
+고객에게는 DNS only(회색 구름)로 우리 origin을 가리키도록 요청하는 쪽이 안전하다. 검증 실패 한도 수치의 출처는 [Let's Encrypt Rate Limits](https://letsencrypt.org/docs/rate-limits/)다.
 
 ## 트러블슈팅 — 발급 실패 진단
 
@@ -607,7 +681,9 @@ flowchart TD
     X --> X1["DNS only 로 전환<br/>또는 DNS-01"]
 ```
 
-**ACME 서버가 TXT 레코드를 못 봄**: `propagation_delay`와 `propagation_timeout`이 원인일 수 있다. 앞에서 정리했듯 `propagation_timeout`은 기본 2분이고 그 안에 TXT가 보이지 않으면 실패한다. 확인용 리졸버가 ACME 서버가 보는 값과 다른 경우에는 `resolvers`를 지정한다. 최근에 zone 설정을 바꿨으면 NS가 실제로 어느 공급자를 가리키는지부터 본다.
+**ACME 서버가 TXT 레코드를 못 봄**: `propagation_delay`와 `propagation_timeout`이 원인일 수 있다. 앞에서 정리했듯 `propagation_timeout`은 기본 2분이고 그 안에 TXT가 보이지 않으면 실패한다.
+
+확인용 리졸버가 ACME 서버가 보는 값과 다른 경우에는 `resolvers`를 지정한다. 최근에 zone 설정을 바꿨으면 NS가 실제로 어느 공급자를 가리키는지부터 본다.
 
 **API 토큰 권한 부족**: 로그에 `403 Forbidden` 또는 `Authentication error`가 찍힌다. Cloudflare는 `Zone.Zone:Read`와 `Zone.DNS:Edit` 두 권한이 필요하다. "All zones"에 부여하든 특정 zone에만 부여하든 둘 다 있어야 한다.
 
@@ -631,12 +707,18 @@ On-Demand에서 `ask` 검증이 느슨해서 무한 발급이 일어났거나, �
 
 staging은 한도가 훨씬 느슨하다. 인증서는 브라우저가 신뢰하지 않아서 경고가 뜨지만 발급 흐름이 동작하는지 확인하는 용도로는 충분하다. 운영 전환 시 옵션을 빼면 된다. 이 설정은 `caddy adapt`로 구문을 확인했다.
 
-**On-Demand 발급이 즉시 실패**: 앞의 표대로 `ask`가 404나 5xx를 돌려도 같은 증상이다. 기본 로그 레벨에서는 조용하니 `debug` 전역 옵션을 잠깐 켜서 `on-demand certificate issuance denied` 줄이 있는지 본다. `ask`가 느려서 10초를 넘기면 `Client.Timeout exceeded while awaiting headers`가 error 레벨로 남는다.
+**On-Demand 발급이 즉시 실패**: 앞의 표대로 `ask`가 404나 5xx를 돌려도 같은 증상이다. 기본 로그 레벨에서는 조용하니 `debug` 전역 옵션을 잠깐 켜서 `on-demand certificate issuance denied` 줄이 있는지 본다.
+
+`ask`가 느려서 10초를 넘기면 `Client.Timeout exceeded while awaiting headers`가 error 레벨로 남는다.
 
 **80/443 차단**: HTTP-01은 80, TLS-ALPN-01은 443으로 ACME 서버가 들어오므로 보안그룹이나 방화벽에서 막혀 있으면 연결 거부나 타임아웃이 난다. 와일드카드 + DNS-01 구성은 이 경로를 쓰지 않으니 DNS-01 호스트만 안 되는 게 아니라면 이 가지가 아니다.
 
 ## 정리
 
-서브도메인 처리 방식은 세 가지로 나뉜다. 호스트를 미리 알고 개수가 적으면 사이트 블록 분리가 가장 단순하고, 호스트마다 인증서를 한 장씩 받는다는 점만 기억하면 된다. 우리 도메인 아래에서 서브도메인이 늘어나면 와일드카드와 DNS-01이고, 이때는 DNS 모듈을 넣은 xcaddy 빌드와 API 토큰 권한, 전파 확인이 일을 좌우한다. 고객이 자기 도메인을 들고 오면 On-Demand TLS이고, 설계의 중심은 `ask` 엔드포인트다.
+서브도메인 처리 방식은 세 가지로 나뉜다. 호스트를 미리 알고 개수가 적으면 사이트 블록 분리가 가장 단순하고, 호스트마다 인증서를 한 장씩 받는다는 점만 기억하면 된다.
 
-세 방식을 섞어 쓸 수 있다. 메인 SaaS 도메인은 와일드카드와 DNS-01로 처리하고, 고객 커스텀 도메인은 별도 사이트 블록에서 On-Demand로 처리하는 식이다. 어느 방식이든 인스턴스가 둘 이상이면 storage를 공유해야 같은 호스트를 인스턴스 수만큼 발급하다가 rate limit에 걸리는 일을 피한다. 인증서가 어디서 발급되고 누가 책임지는지를 방식마다 구분해 두면 발급이 실패했을 때 위 진단 순서에서 가지 하나로 좁혀진다.
+우리 도메인 아래에서 서브도메인이 늘어나면 와일드카드와 DNS-01이고, 이때는 DNS 모듈을 넣은 xcaddy 빌드와 API 토큰 권한, 전파 확인이 일을 좌우한다. 고객이 자기 도메인을 들고 오면 On-Demand TLS이고, 설계의 중심은 `ask` 엔드포인트다.
+
+세 방식을 섞어 쓸 수 있다. 메인 SaaS 도메인은 와일드카드와 DNS-01로 처리하고, 고객 커스텀 도메인은 별도 사이트 블록에서 On-Demand로 처리하는 식이다.
+
+어느 방식이든 인스턴스가 둘 이상이면 storage를 공유해야 같은 호스트를 인스턴스 수만큼 발급하다가 rate limit에 걸리는 일을 피한다. 인증서가 어디서 발급되고 누가 책임지는지를 방식마다 구분해 두면 발급이 실패했을 때 위 진단 순서에서 가지 하나로 좁혀진다.
