@@ -21,6 +21,11 @@ for file in $STAGED; do
     continue
   fi
 
+  # 자동 생성 허브는 빌드가 updated 없이 다시 만든다. 넣으면 빌드마다 변경이 생긴다.
+  if grep -q '^<!-- AUTO-SECTION-INDEX' "$file"; then
+    continue
+  fi
+
   if grep -q '^updated:' "$file"; then
     sed -i "s|^updated:.*|updated: $TODAY|" "$file"
   else
