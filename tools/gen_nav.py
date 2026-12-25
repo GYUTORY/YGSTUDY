@@ -267,6 +267,7 @@ MANUAL_GROUPS = {
         ]),
         ('위협 탐지와 방어', [
             ('Shield', 'Shield.md'),
+            ('Shield Advanced 운영', 'Shield_Advanced_Operations.md'),
             ('GuardDuty', 'Guard_Duty.md'),
             ('Inspector', 'Inspector.md'),
             ('Security Hub', 'Security_Hub.md'),
@@ -364,6 +365,8 @@ MANUAL_GROUPS = {
             ('PrivateLink', 'PrivateLink.md'),
             ('Direct Connect', 'Direct_Connect.md'),
             ('Site-to-Site VPN', 'Site_to_Site_VPN.md'),
+            ('AWS와 GCP VPN 연결', 'AWS_GCP_Multi_Cloud_VPN.md'),
+            ('Customer Gateway', 'Customer_Gateway.md'),
         ]),
         ('엣지와 배포', [
             ('CloudFront', 'CDN.md'),
@@ -625,6 +628,7 @@ MANUAL_GROUPS = {
         ('인프라 보안', [
             ('Zero Trust', 'Zero_Trust_Architecture.md'),
             ('Docker 컨테이너 보안', 'Container_Security.md'),
+            ('컨테이너 이미지 스캔', 'Container_Image_Scanning.md'),
             ('쿠버네티스 보안', 'Kubernetes_Security.md'),
             ('시크릿 관리', 'Secrets_Management.md'),
             ('SSH 키 라이프사이클 관리', 'SSH_Key_Management.md'),
