@@ -3,7 +3,7 @@ title: YGSTUDY
 hide:
   - toc
   - footer
-updated: 2026-08-11
+updated: 2026-12-26
 ---
 
 <div class="yg-home" markdown="0">
@@ -274,26 +274,6 @@ updated: 2026-08-11
     </div>
   </div>
   <div class="yg-proj-grid">
-    <a class="yg-proj" href="http://gyutory.co.kr/momo" target="_blank" rel="noopener">
-      <div class="yg-proj-thumb">
-        <img src="assets/images/momo_assistant.webp" alt="MOMO Assistant" loading="lazy" decoding="async" width="720" height="374">
-      </div>
-      <div class="yg-proj-body">
-        <span class="yg-proj-tag">AI · Web</span>
-        <h3>MOMO Assistant</h3>
-        <p>역할마다 다른 방식으로 대화하는 AI. 코딩 멘토일 땐 코드를 보고, 자소서 첨삭일 땐 문장을 잡는다.</p>
-      </div>
-    </a>
-    <a class="yg-proj" href="http://gyutory.co.kr/momo_editor/" target="_blank" rel="noopener">
-      <div class="yg-proj-thumb">
-        <img src="assets/images/momo_editor.webp" alt="MOMO Editor" loading="lazy" decoding="async" width="720" height="375">
-      </div>
-      <div class="yg-proj-body">
-        <span class="yg-proj-tag">Desktop · Video</span>
-        <h3>MOMO Editor</h3>
-        <p>직접 쓰려고 만든 영상 편집기 — 타임라인 잘라붙이고 바로 미리보기까지.</p>
-      </div>
-    </a>
     <div class="yg-proj yg-proj--wip">
       <div class="yg-proj-thumb yg-proj-thumb--portrait">
         <img src="assets/images/trip_planner.webp" alt="AI Trip Planner" loading="lazy" decoding="async" width="602" height="1316">
