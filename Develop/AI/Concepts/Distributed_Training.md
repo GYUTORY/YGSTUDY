@@ -1,15 +1,23 @@
 ---
 title: LLM 분산 학습
 tags: [ai, llm, performance]
-updated: 2026-10-19
+updated: 2026-12-27
 volatility: high
 ---
 
 # LLM 분산 학습
 
-70B 모델을 학습시키려면 GPU가 몇 장 필요한지, FSDP로 충분한지 Tensor Parallel까지 가야 하는지, 학습이 멈췄을 때 어디부터 봐야 하는지를 다룬다. 메모리 표와 MFU 수치는 [LLM 사전학습 파이프라인](LLM_Pretraining.md)의 8장과 9장에도 있다. 이 문서는 그 표를 어떻게 계산했는지, 각 병렬화가 정확히 무엇을 쪼개는지, 조합을 어떤 순서로 고르는지, 실제 운영에서 무엇이 깨지는지를 다룬다. 학습 예산을 정하는 쪽은 [스케일링 법칙](LLM_Scaling_Laws.md)이 맡는다. 거기서 정한 N(파라미터)과 D(토큰)가 이 문서의 입력이다.
+70B 모델을 학습시키려면 GPU가 몇 장 필요한지, FSDP로 충분한지 Tensor Parallel까지 가야 하는지, 학습이 멈췄을 때 어디부터 봐야 하는지를 다룬다.
 
-실행 환경에 관한 전제를 먼저 적는다. 이 문서의 코드는 GPU가 없는 서버(CPU 4코어, RAM 2GB)에서 `torchrun`과 `gloo` 백엔드로 돌렸고 PyTorch 2.14.1을 썼다. FSDP 샤딩, 분산 체크포인트 저장과 재샤딩, rank 하나가 죽거나 멈췄을 때의 동작은 실제로 실행해서 출력을 붙였다. 메모리 계산, 통신량, bubble 비율은 스크립트로 계산하거나 시뮬레이션한 값이다. CUDA OOM 메시지와 NCCL 동작은 이 환경에서 재현하지 못했다. 해당 부분은 "실행 못 함"이라고 따로 표시했고, PyTorch 문서에 적힌 동작을 근거로 썼다.
+메모리 표와 MFU 수치는 [LLM 사전학습 파이프라인](LLM_Pretraining.md)의 8장과 9장에도 있다. 이 문서는 그 표를 어떻게 계산했는지, 각 병렬화가 정확히 무엇을 쪼개는지, 조합을 어떤 순서로 고르는지, 실제 운영에서 무엇이 깨지는지를 다룬다.
+
+학습 예산을 정하는 쪽은 [스케일링 법칙](LLM_Scaling_Laws.md)이 맡는다. 거기서 정한 N(파라미터)과 D(토큰)가 이 문서의 입력이다.
+
+실행 환경에 관한 전제를 먼저 적는다. 이 문서의 코드는 GPU가 없는 서버(CPU 4코어, RAM 2GB)에서 `torchrun`과 `gloo` 백엔드로 돌렸고 PyTorch 2.14.1을 썼다.
+
+FSDP 샤딩, 분산 체크포인트 저장과 재샤딩, rank 하나가 죽거나 멈췄을 때의 동작은 실제로 실행해서 출력을 붙였다. 메모리 계산, 통신량, bubble 비율은 스크립트로 계산하거나 시뮬레이션한 값이다.
+
+CUDA OOM 메시지와 NCCL 동작은 이 환경에서 재현하지 못했다. 해당 부분은 "실행 못 함"이라고 따로 표시했고, PyTorch 문서에 적힌 동작을 근거로 썼다.
 
 ---
 
@@ -96,7 +104,11 @@ checkpoint 열은 레이어 입력 `2 * s * b * h`만 저장하고 한 레이어
 | 8,192 | 182.5GB | 13.0GB |
 | 32,768 | 730.1GB | 52.1GB |
 
-시퀀스가 길어지면 활성값이 선형으로 늘고 상태 메모리는 그대로다. 70B를 64장에 FSDP로 나누면 상태는 장당 17.6GB로 내려가지만 4K 시퀀스의 활성값 91.3GB는 줄지 않는다. 활성값은 데이터 병렬 rank마다 자기 micro-batch 몫으로 따로 갖기 때문이다. 이 근사식은 TP와 sequence parallel이 없는 경우의 값이고, Llama의 SwiGLU는 FFN 비율이 달라 상수 34가 정확히 맞지는 않는다. 실제 값은 프로파일러로 한 번 재야 한다.
+시퀀스가 길어지면 활성값이 선형으로 늘고 상태 메모리는 그대로다. 70B를 64장에 FSDP로 나누면 상태는 장당 17.6GB로 내려가지만 4K 시퀀스의 활성값 91.3GB는 줄지 않는다.
+
+활성값은 데이터 병렬 rank마다 자기 micro-batch 몫으로 따로 갖기 때문이다. 이 근사식은 TP와 sequence parallel이 없는 경우의 값이고, Llama의 SwiGLU는 FFN 비율이 달라 상수 34가 정확히 맞지는 않는다.
+
+실제 값은 프로파일러로 한 번 재야 한다.
 
 ---
 
@@ -129,11 +141,15 @@ flowchart LR
     DDP --> Z1 --> Z2 --> Z3
 ```
 
-70.55B, DP=64에서 GPU당 상태 메모리를 계산하면 DDP 1,128.8GB, ZeRO-1 295.4GB, ZeRO-2 156.5GB, ZeRO-3 17.6GB다. LLM_Pretraining.md의 표(293.1, 155.3, 17.5GB)와 약간 다른 것은 거기가 70.00B로 계산했기 때문이다. ZeRO-1과 ZeRO-2는 80GB에 못 들어가고 ZeRO-3만 들어간다. 파라미터를 나누느냐가 70B에서는 결정적이다.
+70.55B, DP=64에서 GPU당 상태 메모리를 계산하면 DDP 1,128.8GB, ZeRO-1 295.4GB, ZeRO-2 156.5GB, ZeRO-3 17.6GB다. LLM_Pretraining.md의 표(293.1, 155.3, 17.5GB)와 약간 다른 것은 거기가 70.00B로 계산했기 때문이다.
+
+ZeRO-1과 ZeRO-2는 80GB에 못 들어가고 ZeRO-3만 들어간다. 파라미터를 나누느냐가 70B에서는 결정적이다.
 
 ### 2.2 ZeRO-3, FSDP, DeepSpeed가 같은 것인지
 
-ZeRO-3와 FSDP는 같은 아이디어다. 이름이 다른 이유는 구현이 다른 프로젝트에 있기 때문이다([ZeRO 논문](https://arxiv.org/abs/1910.02054), [PyTorch FSDP 논문](https://arxiv.org/abs/2304.11277)). 설정 이름이 갈리는 부분을 표로 정리했다. FSDP 쪽은 PyTorch 2.14.1에서 `ShardingStrategy`와 `fully_shard`의 시그니처를 열어 확인한 이름이다.
+ZeRO-3와 FSDP는 같은 아이디어다. 이름이 다른 이유는 구현이 다른 프로젝트에 있기 때문이다([ZeRO 논문](https://arxiv.org/abs/1910.02054), [PyTorch FSDP 논문](https://arxiv.org/abs/2304.11277)).
+
+설정 이름이 갈리는 부분을 표로 정리했다. FSDP 쪽은 PyTorch 2.14.1에서 `ShardingStrategy`와 `fully_shard`의 시그니처를 열어 확인한 이름이다.
 
 | 개념 | FSDP1 (`FullyShardedDataParallel`) | FSDP2 (`fully_shard`) | DeepSpeed |
 |---|---|---|---|
@@ -148,7 +164,13 @@ FSDP2에서 `reshard_after_forward=False`가 ZeRO-2와 같은 이유는 순전�
 
 ### 2.3 wrap 단위가 메모리를 정한다
 
-ZeRO-3는 레이어를 쓰는 순간에 그 레이어의 파라미터를 all-gather로 전부 모았다가 쓰고 버린다. 한 번에 full로 올라오는 크기가 wrap 단위다. 70B 구성에서 트랜스포머 블록 하나의 BF16 파라미터는 1.76GB이고 모델 전체는 141GB다. 블록마다 wrap하면 순간 임시 메모리가 1.76GB 두 개 정도(현재 블록과 prefetch 중인 블록)로 끝난다. 모델 전체를 한 단위로 감싸면 all-gather 순간에 141GB가 필요해서, 샤딩해 놓고도 첫 forward에서 OOM이 난다. 상태가 17.6GB로 줄었는데 OOM이 난다면 wrap 정책부터 의심한다.
+ZeRO-3는 레이어를 쓰는 순간에 그 레이어의 파라미터를 all-gather로 전부 모았다가 쓰고 버린다. 한 번에 full로 올라오는 크기가 wrap 단위다.
+
+70B 구성에서 트랜스포머 블록 하나의 BF16 파라미터는 1.76GB이고 모델 전체는 141GB다. 블록마다 wrap하면 순간 임시 메모리가 1.76GB 두 개 정도(현재 블록과 prefetch 중인 블록)로 끝난다.
+
+모델 전체를 한 단위로 감싸면 all-gather 순간에 141GB가 필요해서, 샤딩해 놓고도 첫 forward에서 OOM이 난다.
+
+상태가 17.6GB로 줄었는데 OOM이 난다면 wrap 정책부터 의심한다.
 
 아래 도식은 wrap 단위(블록 하나) 안에서 파라미터가 모였다 흩어지는 순서다. full 파라미터가 존재하는 구간은 각 계산 직전부터 직후까지뿐이다.
 
@@ -220,7 +242,7 @@ $ torchrun --nproc_per_node=2 fsdp_min.py save /tmp/dt/ckpt2
 
 ## 3. 모델을 쪼개는 병렬화
 
-FSDP는 파라미터를 나눠 저장하지만 계산은 GPU마다 모델 전체에 대해 한다. 계산 자체를 쪼개는 방식이 세 가지 있다. 레이어 안의 행렬을 쪼개는 tensor parallel, 레이어를 구간으로 쪼개는 pipeline parallel, 시퀀스를 쪼개는 context parallel이다. 아래 도식은 4개 GPU에서 이 세 방식이 각각 무엇을 어디에 두는지 보여준다.
+FSDP는 파라미터를 나눠 저장하지만 GPU마다 모델 전체를 계산한다. 계산 자체를 쪼개는 방식이 세 가지 있다. 레이어 안의 행렬을 쪼개는 tensor parallel, 레이어를 구간으로 쪼개는 pipeline parallel, 시퀀스를 쪼개는 context parallel이다. 아래 도식은 4개 GPU에서 이 세 방식이 각각 무엇을 어디에 두는지 보여준다.
 
 ```mermaid
 flowchart TB
@@ -266,7 +288,11 @@ row->column 도 일치하지만 GELU 앞 합산이 필요: True
 
 TP의 통신은 연산 중간에 끼어서 다음 계산이 이 합을 기다린다. 가릴 수 있는 여지가 작아서 TP는 NVLink 안에서만 쓴다. TP 크기는 어텐션 헤드 수와 KV 헤드 수의 약수여야 한다. KV 헤드가 8개인 모델에 TP=16을 걸면 KV 헤드를 복제해야 해서 메모리와 통신이 낭비된다.
 
-TP 그룹 안에서 LayerNorm과 dropout은 각 GPU가 같은 입력으로 중복 계산한다. 이 구간의 활성값까지 시퀀스 방향으로 쪼개는 것이 sequence parallel이다(Megatron의 SP, [Korthikanti et al.](https://arxiv.org/abs/2205.05198)). TP의 all-reduce를 reduce-scatter와 all-gather로 바꿔 통신량은 그대로 두고 활성값을 TP 크기만큼 줄인다. 이름이 비슷한 context parallel과는 쪼개는 범위가 다르다. SP는 LayerNorm류 구간만, CP는 attention까지 포함한 전 구간을 쪼갠다.
+TP 그룹 안에서 LayerNorm과 dropout은 각 GPU가 같은 입력으로 중복 계산한다. 이 구간의 활성값까지 시퀀스 방향으로 쪼개는 것이 sequence parallel이다(Megatron의 SP, [Korthikanti et al.](https://arxiv.org/abs/2205.05198)).
+
+TP의 all-reduce를 reduce-scatter와 all-gather로 바꿔 통신량은 그대로 두고 활성값을 TP 크기만큼 줄인다.
+
+이름이 비슷한 context parallel과는 쪼개는 범위가 다르다. SP는 LayerNorm류 구간만, CP는 attention까지 포함한 전 구간을 쪼갠다.
 
 ### 3.2 Pipeline parallel과 bubble
 
@@ -338,15 +364,29 @@ gpipe p=4 m=16 stage별 동시 보관 micro-batch 최대치: [16, 16, 16, 16]
 1f1b  p=4 m=16 stage별 동시 보관 micro-batch 최대치: [4, 3, 2, 1]
 ```
 
-GPipe는 m개, 1F1B는 최대 p개를 쥔다. m을 키워 bubble을 줄이려 할 때 GPipe는 활성값이 같이 늘어나고 1F1B는 늘지 않는다. 그래서 PP를 쓰면 1F1B를 기본으로 한다. 각 stage가 레이어를 여러 구간으로 나눠 번갈아 맡는 interleaved 방식은 bubble을 구간 수 v로 나눈다. 대신 stage 경계가 v배로 늘어 통신이 v배가 된다([Megatron-LM 논문](https://arxiv.org/abs/2104.04473)).
+GPipe는 m개, 1F1B는 최대 p개를 쥔다. m을 키워 bubble을 줄이려 할 때 GPipe는 활성값이 같이 늘어나고 1F1B는 늘지 않는다.
 
-stage 나누기에서 자주 놓치는 것이 첫 stage와 마지막 stage의 쏠림이다. 첫 stage에는 임베딩이, 마지막 stage에는 LM head와 loss 계산이 붙는다. 어휘가 128K인 모델에서 임베딩과 LM head는 각각 `128,256 * 8192 = 1.05B` 파라미터다. 70B 구성에서 레이어 하나가 0.86B이니 둘 다 레이어 하나보다 크다. 모든 stage에 레이어를 균등하게 80/p개씩 주면 마지막 stage는 LM head와 loss까지 더 해서 느리고, 그 stage가 전체 속도를 정한다. 양 끝 stage의 레이어를 한두 개 덜어서 맞춘다.
+그래서 PP를 쓰면 1F1B를 기본으로 한다.
+
+각 stage가 레이어를 여러 구간으로 나눠 번갈아 맡는 interleaved 방식은 bubble을 구간 수 v로 나눈다. 대신 stage 경계가 v배로 늘어 통신이 v배가 된다([Megatron-LM 논문](https://arxiv.org/abs/2104.04473)).
+
+stage 나누기에서 자주 놓치는 것이 첫 stage와 마지막 stage의 쏠림이다. 첫 stage에는 임베딩이, 마지막 stage에는 LM head와 loss 계산이 붙는다.
+
+어휘가 128K인 모델에서 임베딩과 LM head는 각각 `128,256 * 8192 = 1.05B` 파라미터다. 70B 구성에서 레이어 하나가 0.86B이니 둘 다 레이어 하나보다 크다.
+
+모든 stage에 레이어를 균등하게 80/p개씩 주면 마지막 stage는 LM head와 loss까지 더 해서 느리고, 그 stage가 전체 속도를 정한다. 양 끝 stage의 레이어를 한두 개 덜어서 맞춘다.
 
 ### 3.3 Context parallel
 
-시퀀스가 길어지면 활성값이 선형으로 커진다(1.3의 표). 32K 시퀀스에서 70B 활성값은 checkpointing을 켜도 52.1GB라서 FSDP만으로는 80GB 근처에 닿는다. TP=8로 나누면 6.5GB지만 128K가 되면 208GB, TP=8로 나눠도 26GB다. 시퀀스가 더 길어지면 TP는 노드 안 8장에서 막힌다. 이때 시퀀스 방향으로 모델 전체를 쪼개는 것이 context parallel이다.
+시퀀스가 길어지면 활성값이 선형으로 커진다(1.3의 표). 32K 시퀀스에서 70B 활성값은 checkpointing을 켜도 52.1GB라서 FSDP만으로는 80GB 근처에 닿는다.
 
-CP의 어려움은 attention이다. 한 토큰의 attention은 앞쪽 모든 토큰의 K와 V를 봐야 해서, 시퀀스를 쪼개면 GPU끼리 K, V를 주고받아야 한다. ring attention([논문](https://arxiv.org/abs/2310.01889))은 K, V 블록을 GPU들 사이에서 돌리며 부분 attention을 이어 계산한다. 이 교환량을 70B 구성(KV 헤드 8개, head 차원 128)에서 계산했다.
+TP=8로 나누면 6.5GB지만 128K가 되면 208GB, TP=8로 나눠도 26GB다. 시퀀스가 더 길어지면 TP는 노드 안 8장에서 막힌다.
+
+이때 시퀀스 방향으로 모델 전체를 쪼개는 것이 context parallel이다.
+
+CP의 어려움은 attention이다. 한 토큰의 attention은 앞쪽 모든 토큰의 K와 V를 봐야 해서, 시퀀스를 쪼개면 GPU끼리 K, V를 주고받아야 한다.
+
+ring attention([논문](https://arxiv.org/abs/2310.01889))은 K, V 블록을 GPU들 사이에서 돌리며 부분 attention을 이어 계산한다. 이 교환량을 70B 구성(KV 헤드 8개, head 차원 128)에서 계산했다.
 
 | 시퀀스 | CP | 레이어당 K, V 전체 | rank가 받는 양 | 80층 합 |
 |---|---|---|---|---|
@@ -383,7 +423,11 @@ global batch(sequence 수) = micro-batch x m x DP     (CP는 곱하지 않는다
 | TP8 x PP2 x DP4, m=16 | 17.6GB | 0.4GB | 1.0GB | 19.0GB | 5.9% |
 | TP8 x PP4 x DP2, m=16 | 17.6GB | 0.4GB | 1.2GB | 19.3GB | 15.8% |
 
-다섯 구성 모두 상태 메모리는 17.6GB로 같다. `16 x 70.55B / 64장`은 어떻게 나눠도 같아서다. 조합을 바꿔서 달라지는 것은 활성값, 임시 버퍼, 그리고 통신이다. 4K 시퀀스에서는 FSDP만으로 checkpointing을 켜면 27.7GB라 80GB에 충분히 들어간다. 메모리만 보면 TP도 PP도 필요가 없다. PP를 얹으면 bubble 5.9~15.8%를 내는 대가로 얻는 게 거의 없다.
+다섯 구성 모두 상태 메모리는 17.6GB로 같다. `16 x 70.55B / 64장`은 어떻게 나눠도 같아서다.
+
+조합을 바꿔서 달라지는 것은 활성값, 임시 버퍼, 그리고 통신이다. 4K 시퀀스에서는 FSDP만으로 checkpointing을 켜면 27.7GB라 80GB에 충분히 들어간다.
+
+메모리만 보면 TP도 PP도 필요가 없다. PP를 얹으면 bubble 5.9~15.8%를 내는 대가로 얻는 게 거의 없다.
 
 시퀀스를 32,768로 늘리면 판이 바뀐다.
 
@@ -445,13 +489,25 @@ CPU에서 작은 트랜스포머(레이어 8개, hidden 128, 시퀀스 256, 배�
 | 2개 레이어마다 | 24.2MB | 0.55 |
 | 매 레이어 | 4.2MB | 0.10 |
 
-메모리는 측정으로 확인했다. 시간은 재현이 불안정했다. 같은 스크립트를 벽시계로 재면 1.00배, 1.07배, 1.64배가 나왔고 CPU 시간으로 재면 1.00배, 1.39배, 1.28배가 나왔다. 서버에 다른 프로세스가 CPU를 쓰고 있어서 숫자가 흔들린 것이고 두 번의 측정이 서로 어긋난다. 이 값은 인용하지 않는다. 대신 연산량으로 계산하면 순전파 1, 역전파 2이니 재계산 한 번이 순전파 1을 더해서 `(1+1+2)/(1+2) = 4/3`, 즉 연산이 약 33% 늘어난다. 매 레이어를 재계산하든 2개 레이어마다 하든 재계산량은 같고(모든 순전파를 한 번 더), 줄어드는 메모리만 다르다.
+메모리는 측정으로 확인했다. 시간은 재현이 불안정했다.
+
+같은 스크립트를 벽시계로 재면 1.00배, 1.07배, 1.64배가 나왔고 CPU 시간으로 재면 1.00배, 1.39배, 1.28배가 나왔다. 서버에 다른 프로세스가 CPU를 쓰고 있어서 숫자가 흔들린 것이고 두 번의 측정이 서로 어긋난다.
+
+이 값은 인용하지 않는다. 대신 연산량으로 계산하면 순전파 1, 역전파 2이니 재계산 한 번이 순전파 1을 더해서 `(1+1+2)/(1+2) = 4/3`, 즉 연산이 약 33% 늘어난다.
+
+매 레이어를 재계산하든 2개 레이어마다 하든 재계산량은 같고(모든 순전파를 한 번 더), 줄어드는 메모리만 다르다.
 
 70B 구성에서 이 비율을 적용하면 4K 시퀀스의 활성값이 91.3GB에서 6.5GB로 내려간다. 레이어 입력은 `2 * s * h` 바이트로 레이어 활성값 `34 * s * h`의 1/17이다. 80개를 저장해도 5.4GB이고, 역전파가 처리 중인 레이어 하나의 활성값 1.1GB가 더해져 6.5GB가 된다.
 
 ### 5.2 켜지 말아야 할 때
 
-메모리가 남는데 켜면 연산이 33% 늘어서 처리량이 약 25% 줄어든다(1 / (4/3)). 4.2의 표에서 FSDP만 쓰는 4K 시퀀스는 checkpointing 없이 112.4GB라 켜야 했다. TP8 x FSDP 조합은 같은 계산에서 활성값이 11.4GB(91.3GB를 TP로 8등분, sequence parallel 가정)이고 합이 29.4GB라 끄고도 들어간다. 이런 구성에서는 끄고 OOM이 나는지 먼저 본다. 모두 끄거나 모두 켜는 이분법도 필요 없다. 레이어 일부에만 적용하거나 attention 부분만 재계산하는 selective recomputation([Korthikanti et al.](https://arxiv.org/abs/2205.05198))이 있다. attention 행렬은 메모리를 많이 쓰는 데 비해 재계산 비용이 작아서 일반 attention을 쓸 때 효과가 크다. flash attention은 애초에 이 행렬을 저장하지 않는다.
+메모리가 남는데 켜면 연산이 33% 늘어서 처리량이 약 25% 줄어든다(1 / (4/3)). 4.2의 표에서 FSDP만 쓰는 4K 시퀀스는 checkpointing 없이 112.4GB라 켜야 했다.
+
+TP8 x FSDP 조합은 같은 계산에서 활성값이 11.4GB(91.3GB를 TP로 8등분, sequence parallel 가정)이고 합이 29.4GB라 끄고도 들어간다. 이런 구성에서는 끄고 OOM이 나는지 먼저 본다.
+
+모두 끄거나 모두 켜는 이분법도 필요 없다. 레이어 일부에만 적용하거나 attention 부분만 재계산하는 selective recomputation([Korthikanti et al.](https://arxiv.org/abs/2205.05198))이 있다.
+
+attention 행렬은 메모리를 많이 쓰는 데 비해 재계산 비용이 작아서 일반 attention을 쓸 때 효과가 크다. flash attention은 애초에 이 행렬을 저장하지 않는다.
 
 켜기 전에 아래 순서로 판단한다. 메모리가 남으면 끄는 것이 처음 질문이다.
 
@@ -485,7 +541,9 @@ N이 커져도 rank당 송신량은 2S로 수렴한다. 그래서 ring 방식 �
 
 ### 6.2 축마다 타는 링크가 다르다
 
-[NVIDIA 사양표](https://www.nvidia.com/en-us/data-center/h100/)에서 H100 SXM의 NVLink는 GPU당 총 900GB/s이고 단방향으로 450GB/s다. 노드 사이 InfiniBand NDR은 포트 하나가 400Gb/s로 단방향 50GB/s다. 두 값을 나눈 비율이 9배다. 이 격차 때문에 통신량이 큰 축일수록 NVLink 안에 둔다.
+[NVIDIA 사양표](https://www.nvidia.com/en-us/data-center/h100/)에서 H100 SXM의 NVLink는 GPU당 총 900GB/s이고 단방향으로 450GB/s다. 노드 사이 InfiniBand NDR은 포트 하나가 400Gb/s로 단방향 50GB/s다.
+
+두 값을 나눈 비율이 9배다. 이 격차 때문에 통신량이 큰 축일수록 NVLink 안에 둔다.
 
 70B(시퀀스 4,096, micro-batch 1, BF16)에서 축별로 오가는 양을 계산했다.
 
@@ -496,7 +554,13 @@ N이 커져도 rank당 송신량은 2S로 수렴한다. 그래서 ring 방식 �
 | PP | stage 경계 활성값 | micro-batch당 67MB, 역전파 gradient 동일 | 0.15ms | 1.3ms |
 | CP (s=32K, 4) | 레이어마다 K, V | 80층 8.1GB | 18ms | 162ms |
 
-TP 행이 핵심이다. 같은 micro-batch의 순수 연산은 H100(989 TFLOPs, MFU 40%) 기준 TP=8 그룹에서 548ms다. TP all-reduce가 NVLink를 타면 84ms로 연산의 15% 수준이고, 노드를 넘어서 IB를 타면 752ms로 연산보다 길다. TP 그룹이 노드 경계를 넘는 순간 GPU가 연산보다 통신을 더 오래 한다. TP=16을 쓰는 설정을 보면 16장이 두 노드에 걸쳐 있는지부터 확인한다. 표의 FSDP 행은 TP 샤드(17.6GB)를 DP 그룹에서 모으는 양이며, 같은 DP=64에서 통신/연산 비율은 LLM_Pretraining.md 8.2의 표를 본다. 그쪽 표가 말하는 대로 gradient accumulation을 올리면 micro-batch마다 all-gather가 반복돼서 통신이 accum 배수로 늘어난다.
+TP 행이 핵심이다. 같은 micro-batch의 순수 연산은 H100(989 TFLOPs, MFU 40%) 기준 TP=8 그룹에서 548ms다.
+
+TP all-reduce가 NVLink를 타면 84ms로 연산의 15% 수준이고, 노드를 넘어서 IB를 타면 752ms로 연산보다 길다. TP 그룹이 노드 경계를 넘는 순간 GPU가 연산보다 통신을 더 오래 한다.
+
+TP=16을 쓰는 설정을 보면 16장이 두 노드에 걸쳐 있는지부터 확인한다.
+
+표의 FSDP 행은 TP 샤드(17.6GB)를 DP 그룹에서 모으는 양이며, 같은 DP=64에서 통신/연산 비율은 LLM_Pretraining.md 8.2의 표를 본다. 그쪽 표가 말하는 대로 gradient accumulation을 올리면 micro-batch마다 all-gather가 반복돼서 통신이 accum 배수로 늘어난다.
 
 아래 도식은 위 표의 결과를 링크 위치로 정리한 것이다. 통신량이 큰 축일수록 안쪽(NVLink)에 놓인다.
 
@@ -536,7 +600,9 @@ def mfu(N, L, h, s, tok_per_s_per_gpu, peak_tflops):
 | 4,096 | 456 GFLOP | +7.6% |
 | 32,768 | 681 GFLOP | +60.9% |
 
-4K에서는 6N으로 계산해도 오차가 7.6%지만 32K에서는 61%가 빠진다. 장문 학습의 MFU를 6N으로 계산해서 "MFU가 낮다"고 판단하면 실제보다 낮게 읽힌다. GPU당 700 tok/s를 내는 70B 학습(H100 989 TFLOPs)은 6N 기준 30.0%, attention을 포함하면 32.2%다. 공개된 대규모 학습의 MFU(30~50%대)는 LLM_Pretraining.md 8.7에 표로 있다.
+4K에서는 6N으로 계산해도 오차가 7.6%지만 32K에서는 61%가 빠진다. 장문 학습의 MFU를 6N으로 계산해서 "MFU가 낮다"고 판단하면 실제보다 낮게 읽힌다.
+
+GPU당 700 tok/s를 내는 70B 학습(H100 989 TFLOPs)은 6N 기준 30.0%, attention을 포함하면 32.2%다. 공개된 대규모 학습의 MFU(30~50%대)는 LLM_Pretraining.md 8.7에 표로 있다.
 
 MFU가 기대보다 낮을 때 원인을 가르는 순서는 거기에 있다. 데이터 로더, micro-batch 크기, 노출된 통신, straggler를 차례로 본다. 이 문서에서 더할 것은 노출된 통신의 위치를 아는 것이다. 위 6.2의 표에서 어떤 축이 어떤 링크를 타고 있는지 확인하는 일이 첫 단계다.
 
@@ -601,7 +667,11 @@ sequenceDiagram
     Note over R0: Connection closed by peer, 에러는 rank 0 로그에만 남는다
 ```
 
-gloo에서는 8초 timeout이 나지 않았다. rank 1이 정상 종료하면서 소켓이 닫혔고 rank 0이 즉시 `Connection closed by peer`로 죽었다. 메시지는 "원격 worker가 crash했을 가능성"이라고 안내하지만 rank 1은 에러 없이 끝났다. 에러가 난 rank의 로그에는 원인이 없고, 원인은 에러 없이 먼저 끝난 rank 쪽 코드(여기서는 배치 수)에 있다. 로그에서 에러가 찍힌 rank만 보고 그 rank의 코드를 고치기 시작하면 헛수고가 된다.
+gloo에서는 8초 timeout이 나지 않았다. rank 1이 정상 종료하면서 소켓이 닫혔고 rank 0이 즉시 `Connection closed by peer`로 죽었다.
+
+메시지는 "원격 worker가 crash했을 가능성"이라고 안내하지만 rank 1은 에러 없이 끝났다. 에러가 난 rank의 로그에는 원인이 없고, 원인은 에러 없이 먼저 끝난 rank 쪽 코드(여기서는 배치 수)에 있다.
+
+로그에서 에러가 찍힌 rank만 보고 그 rank의 코드를 고치기 시작하면 헛수고가 된다.
 
 timeout 에러는 상대가 살아 있는데 오지 않을 때 난다. rank 1이 step 2에서 30초 자는 상황으로 재현했다.
 
@@ -614,9 +684,19 @@ E1019 22:35:32.113000 ... failed (exitcode: 1) local_rank: 0 (pid: 2820442) of b
 
 timeout도 에러는 기다리고 있던 rank 0에서 나고, 멈춰 있던 rank 1은 에러 없이 있다가 agent의 SIGTERM으로 끝난다. 느린 rank가 원인이고 로그는 빠른 rank에 쌓인다. 느린 이유(디스크, 열 스로틀링, 불량 NIC, 데이터 로더)를 찾으려면 timeout 직전에 각 rank가 어느 코드 줄에 있었는지를 비교해야 한다.
 
-NCCL에서의 동작은 이 환경에서 못 돌렸다. PyTorch 문서에 따르면 NCCL의 기본 timeout은 10분이고 초기화 시 `timeout` 인자로 바꾼다. peer가 정상 종료했을 때 NCCL이 gloo처럼 즉시 실패하는지, timeout까지 기다리는지는 확인하지 못했다. 이 값이 짧으면 첫 컴파일이나 체크포인트 저장 시간을 장애로 오인하고, 길면 hang이 오래 방치된다. NCCL 로그 설정과 flight recorder 환경변수는 버전마다 이름이 달라서 쓰는 버전의 문서에서 확인한다. LLM_Pretraining.md 9.2에 hang 진단 순서가 있다.
+NCCL에서의 동작은 이 환경에서 못 돌렸다. PyTorch 문서에 따르면 NCCL의 기본 timeout은 10분이고 초기화 시 `timeout` 인자로 바꾼다.
 
-collective 개수가 어긋나는 흔한 원인은 이렇다. 데이터셋 샤딩이 나눠떨어지지 않아 마지막 배치 수가 다른 경우. 한 rank에서만 loss가 NaN이라 `if` 분기로 스텝을 건너뛰는 경우. 체크포인트나 로그 출력을 `if rank == 0:` 안에서 하는데 그 안에 collective가 들어 있는 경우(`full_tensor()`, `state_dict()`를 rank 0만 부르는 경우가 대표적이다). 마지막 경우는 FSDP에서 특히 잦다. `state_dict()`는 내부에서 all-gather를 한다.
+peer가 정상 종료했을 때 NCCL이 gloo처럼 즉시 실패하는지, timeout까지 기다리는지는 확인하지 못했다. 이 값이 짧으면 첫 컴파일이나 체크포인트 저장 시간을 장애로 오인하고, 길면 hang이 오래 방치된다.
+
+NCCL 로그 설정과 flight recorder 환경변수는 버전마다 이름이 달라서 쓰는 버전의 문서에서 확인한다. LLM_Pretraining.md 9.2에 hang 진단 순서가 있다.
+
+collective 개수가 어긋나는 흔한 원인은 이렇다.
+
+- 데이터셋 샤딩이 나눠떨어지지 않아 마지막 배치 수가 다른 경우
+- 한 rank에서만 loss가 NaN이라 `if` 분기로 스텝을 건너뛰는 경우
+- 체크포인트나 로그 출력을 `if rank == 0:` 안에서 하는데 그 안에 collective가 들어 있는 경우(`full_tensor()`, `state_dict()`를 rank 0만 부르는 경우가 대표적이다)
+
+마지막 경우는 FSDP에서 특히 잦다. `state_dict()`는 내부에서 all-gather를 한다.
 
 ### 7.3 rank 하나가 죽으면 전체가 선다
 
@@ -641,7 +721,11 @@ sequenceDiagram
     Note over R0,R2: 체크포인트에서 재개
 ```
 
-rank 하나만 다시 띄우는 방법은 없다. NCCL 통신 그룹이 이미 깨져 있어서 모든 rank가 새로 시작해야 한다. `torchrun --max-restarts=N`이 이 재시작을 맡는다. 재시작이 일어나는지 두 rank로 재현했다. 재시작 횟수는 환경변수 `TORCHELASTIC_RESTART_COUNT`로 읽을 수 있고, 스크립트가 첫 시도의 step 2에서 rank 1을 죽이도록 했다.
+rank 하나만 다시 띄우는 방법은 없다. NCCL 통신 그룹이 이미 깨져 있어서 모든 rank가 새로 시작해야 한다.
+
+`torchrun --max-restarts=N`이 이 재시작을 맡는다. 재시작이 일어나는지 두 rank로 재현했다.
+
+재시작 횟수는 환경변수 `TORCHELASTIC_RESTART_COUNT`로 읽을 수 있고, 스크립트가 첫 시도의 step 2에서 rank 1을 죽이도록 했다.
 
 ```text
 $ torchrun --nproc_per_node=2 --max-restarts=1 hang_test.py restart
@@ -656,15 +740,23 @@ E1019 22:35:53.238000 ... failed (exitcode: 1) local_rank: 1 (pid: 2820514) of b
 [rank 0] 정상 종료
 ```
 
-rank 1이 step 2에서 종료 코드 1로 죽자 agent는 살아 있던 rank 0에 SIGTERM을 보내고 두 프로세스를 새로 띄웠다. 로그 시각으로 22:35:53에 죽어서 22:36:02 이후에 재기동 메시지가 찍혔으니 재기동에 약 10초가 걸렸다. rank 0은 attempt 0에서 step 2의 all-reduce를 끝내지 못했다. 상대를 기다리다가 SIGTERM을 받았다.
+rank 1이 step 2에서 종료 코드 1로 죽자 agent는 살아 있던 rank 0에 SIGTERM을 보내고 두 프로세스를 새로 띄웠다. 로그 시각으로 22:35:53에 죽어서 22:36:02 이후에 재기동 메시지가 찍혔으니 재기동에 약 10초가 걸렸다.
+
+rank 0은 attempt 0에서 step 2의 all-reduce를 끝내지 못했다. 상대를 기다리다가 SIGTERM을 받았다.
 
 attempt 1이 step 0부터 다시 시작하는 것도 보아야 한다. torchrun은 프로세스를 다시 띄울 뿐 어디서 이어갈지는 모른다. 이 예제 스크립트에는 체크포인트 로드가 없어서 처음부터 돌았다. 학습 스크립트가 시작할 때 최신 체크포인트를 찾아 불러오는 코드를 가져야 재시작이 재개가 된다. `--max-restarts`를 소진하면 agent도 실패로 끝난다.
 
-복구 시간은 마지막 체크포인트 이후 날아간 스텝과 재시작 오버헤드(프로세스 기동, 모델 로드, 컴파일)의 합이다. 저장 주기를 정하는 계산은 LLM_Pretraining.md 4.4에, 장애 빈도의 규모별 환산은 9.1에 있다. gloo는 상대가 죽으면 소켓 종료로 바로 알지만 NCCL이 같은 상황에서 어떻게 보이는지는 이 환경에서 확인하지 못했다. GPU 서버에서 한 번 일부러 rank 하나를 죽여 보고 에러가 나오기까지 얼마나 걸리는지 재 두는 편이 낫다.
+복구 시간은 마지막 체크포인트 이후 날아간 스텝과 재시작 오버헤드(프로세스 기동, 모델 로드, 컴파일)의 합이다. 저장 주기를 정하는 계산은 LLM_Pretraining.md 4.4에, 장애 빈도의 규모별 환산은 9.1에 있다.
+
+gloo는 상대가 죽으면 소켓 종료로 바로 알지만 NCCL이 같은 상황에서 어떻게 보이는지는 이 환경에서 확인하지 못했다. GPU 서버에서 한 번 일부러 rank 하나를 죽여 보고 에러가 나오기까지 얼마나 걸리는지 재 두는 편이 낫다.
 
 ### 7.4 체크포인트 shard 저장과 재샤딩
 
-FSDP 모델을 저장하는 방법은 두 가지다. 하나는 모든 샤드를 rank 0으로 모아 한 파일로 쓰는 full state dict이고, 하나는 rank마다 자기 샤드를 쓰는 분산 체크포인트(`torch.distributed.checkpoint`, DCP)다. 70B에서 full state dict는 BF16 가중치만 141GB이고 FP32 master와 Adam 상태까지 합치면 1TB가 넘는다. 이걸 rank 0 한 곳에 모으면 저장 시점에 OOM이 나고, 모으는 동안 나머지 rank는 놀고 있다. 큰 모델은 DCP를 쓴다.
+FSDP 모델을 저장하는 방법은 두 가지다. 하나는 모든 샤드를 rank 0으로 모아 한 파일로 쓰는 full state dict이고, 하나는 rank마다 자기 샤드를 쓰는 분산 체크포인트(`torch.distributed.checkpoint`, DCP)다.
+
+70B에서 full state dict는 BF16 가중치만 141GB이고 FP32 master와 Adam 상태까지 합치면 1TB가 넘는다. 이걸 rank 0 한 곳에 모으면 저장 시점에 OOM이 나고, 모으는 동안 나머지 rank는 놀고 있다.
+
+큰 모델은 DCP를 쓴다.
 
 2.4의 예제를 2 rank로 돌려 저장하고 생성된 파일을 봤다. 샤드 파일은 rank마다 하나, 메타데이터는 하나다.
 
@@ -675,7 +767,11 @@ $ ls -l ckpt2
 -rw-r--r-- 1 root root    27542 .metadata
 ```
 
-파일 두 개가 합쳐 25.4MB이고 파라미터는 2,102,272개다. 파라미터당 약 12바이트가 저장됐다. FP32 가중치 4바이트와 Adam의 m, v 8바이트다. gradient는 저장하지 않는다. 70B에 이 비율을 적용하면 FP32 master와 Adam 상태만 847GB(70.55B x 12)라서, 체크포인트 하나가 1TB에 가깝다. 저장 주기를 짧게 잡을 때 디스크 용량과 쓰기 대역폭부터 계산해야 하는 이유다.
+파일 두 개가 합쳐 25.4MB이고 파라미터는 2,102,272개다. 파라미터당 약 12바이트가 저장됐다.
+
+FP32 가중치 4바이트와 Adam의 m, v 8바이트다. gradient는 저장하지 않는다.
+
+70B에 이 비율을 적용하면 FP32 master와 Adam 상태만 847GB(70.55B x 12)라서, 체크포인트 하나가 1TB에 가깝다. 저장 주기를 짧게 잡을 때 디스크 용량과 쓰기 대역폭부터 계산해야 하는 이유다.
 
 DCP의 강점은 저장할 때와 불러올 때의 rank 수가 달라도 된다는 점이다. 2 rank로 저장한 체크포인트를 3 rank로 읽는 경우를 그렸다. 3으로 나누면 새 샤드 경계가 기존 경계와 어긋나는 것이 보인다.
 
@@ -700,7 +796,9 @@ flowchart LR
     S1 --> L2
 ```
 
-각 rank가 `.metadata`를 읽고 자기가 새로 맡을 구간을 계산한 뒤 그 구간이 들어 있는 파일의 해당 바이트만 읽는다. 위 그림에서 rank 1은 기존 샤드 두 개에 걸친 구간이라 두 파일에서 조각을 읽는다. 1 rank와 3 rank로 읽어 보고 가중치와 optimizer 상태의 합계를 저장 때 값과 비교했다. 합계는 모든 샤드를 `full_tensor()`로 모아 float64로 더한 값이다.
+각 rank가 `.metadata`를 읽고 자기가 새로 맡을 구간을 계산한 뒤 그 구간이 들어 있는 파일의 해당 바이트만 읽는다. 위 그림에서 rank 1은 기존 샤드 두 개에 걸친 구간이라 두 파일에서 조각을 읽는다.
+
+1 rank와 3 rank로 읽어 보고 가중치와 optimizer 상태의 합계를 저장 때 값과 비교했다. 합계는 모든 샤드를 `full_tensor()`로 모아 float64로 더한 값이다.
 
 ```text
 saved  world=2  weight_sum=7.666890   optim_sum=-8.223196
@@ -708,6 +806,14 @@ loaded world=1  weight_sum=7.666890   optim_sum=-8.223196
 loaded world=3  weight_sum=7.666890   optim_sum=-8.223196
 ```
 
-두 합계가 소수 여섯째 자리까지 같다. optim_sum은 `exp_avg`와 `exp_avg_sq`의 합이다. 재개 후 첫 스텝의 loss가 1 rank와 3 rank 모두 0.3989로 나오는 것도 같은 가중치에서 출발했다는 확인이다. 이 loss는 `optimizer.step()` 전 forward 값이라 가중치만 반영하고, optimizer 상태의 복원 여부는 위 optim_sum이 보여준다. 합계가 같다는 것은 값이 보존됐다는 확인이고 샤드가 올바른 위치에 들어갔는지까지 증명하지는 않는다. 위치까지 확인하려면 텐서 이름별로 합계를 따로 비교한다.
+두 합계가 소수 여섯째 자리까지 같다. optim_sum은 `exp_avg`와 `exp_avg_sq`의 합이다.
 
-재샤딩이 되는 것과 재개한 학습이 이어지는 것은 다른 문제다. rank 수가 바뀌면 DP가 바뀌고 global batch도 바뀐다. 장수를 줄여서 재개한다면 `micro-batch x accum x DP`가 이전과 같아지도록 accum을 올린다. 안 맞추면 lr 스케줄은 이어지는데 배치 크기가 달라서 loss가 이전 곡선과 어긋난다. 데이터 로더 위치와 난수 상태는 DCP가 모델과 optimizer만 저장하므로 별도로 저장하고 복원해야 한다. optimizer 상태를 빼먹고 재개하면 Adam의 m, v가 0에서 다시 시작해서 첫 수십 스텝 동안 업데이트가 거칠어져 loss가 튄다(LLM_Pretraining.md 4.3).
+재개 후 첫 스텝의 loss가 1 rank와 3 rank 모두 0.3989로 나오는 것도 같은 가중치에서 출발했다는 확인이다. 이 loss는 `optimizer.step()` 전 forward 값이라 가중치만 반영하고, optimizer 상태의 복원 여부는 위 optim_sum이 보여준다.
+
+합계가 같다는 것은 값이 보존됐다는 확인이고 샤드가 올바른 위치에 들어갔는지까지 증명하지는 않는다. 위치까지 확인하려면 텐서 이름별로 합계를 따로 비교한다.
+
+재샤딩이 되는 것과 재개한 학습이 이어지는 것은 다른 문제다. rank 수가 바뀌면 DP가 바뀌고 global batch도 바뀐다.
+
+장수를 줄여서 재개한다면 `micro-batch x accum x DP`가 이전과 같아지도록 accum을 올린다. 안 맞추면 lr 스케줄은 이어지는데 배치 크기가 달라서 loss가 이전 곡선과 어긋난다.
+
+데이터 로더 위치와 난수 상태는 DCP가 모델과 optimizer만 저장하므로 별도로 저장하고 복원해야 한다. optimizer 상태를 빼먹고 재개하면 Adam의 m, v가 0에서 다시 시작해서 첫 수십 스텝 동안 업데이트가 거칠어져 loss가 튄다(LLM_Pretraining.md 4.3).
