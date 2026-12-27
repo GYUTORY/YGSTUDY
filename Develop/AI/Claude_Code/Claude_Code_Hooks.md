@@ -1,7 +1,7 @@
 ---
 title: Claude Code Hooks
 tags: [ai, devops, security]
-updated: 2026-10-01
+updated: 2026-12-27
 volatility: high
 ---
 
@@ -9,7 +9,11 @@ volatility: high
 
 CLAUDE.md에 "rm -rf는 쓰지 마라"라고 적어두면 Claude는 대체로 지킨다. 대체로라는 말이 문제다. 열 번 중 한 번 어기면 그 한 번이 node_modules가 아니라 홈 디렉토리를 지운다. 훅은 이 "대체로"를 "항상"으로 바꾸는 장치다. 모델이 판단하는 자리에 끼어들지 않고, 도구가 실행되기 직전과 직후에 모델 바깥에서 셸 스크립트를 돌린다.
 
-훅은 Routine, Skill_Rule, Harness, Troubleshooting 문서에 조금씩 나뉘어 나온다. 이 문서는 그걸 한 곳에 모으고, 흩어진 설명끼리 어긋나던 부분(종료 코드 1의 의미, 타임아웃 기본값)을 실제로 돌려서 다시 맞췄다. 검증 방법은 두 가지다. 훅 스크립트는 /tmp에서 손으로 만든 stdin JSON을 넣어 종료 코드와 출력을 확인했다. 이벤트 이름, stdin 필드, 종료 코드별 동작, matcher 규칙은 설치된 Claude Code 2.1.111의 `cli.js`에서 직접 대조했다. 실제 세션에서 도구를 부르게 해서 끝까지 돌려본 것은 아니다.
+훅은 Routine, Skill_Rule, Harness, Troubleshooting 문서에 조금씩 나뉘어 나온다. 이 문서는 그걸 한 곳에 모으고, 흩어진 설명끼리 어긋나던 부분(종료 코드 1의 의미, 타임아웃 기본값)을 실제로 돌려서 다시 맞췄다.
+
+검증 방법은 두 가지다. 훅 스크립트는 /tmp에서 손으로 만든 stdin JSON을 넣어 종료 코드와 출력을 확인했다.
+
+이벤트 이름, stdin 필드, 종료 코드별 동작, matcher 규칙은 설치된 Claude Code 2.1.111의 `cli.js`에서 직접 대조했다. 실제 세션에서 도구를 부르게 해서 끝까지 돌려본 것은 아니다.
 
 ## 훅이 끼어드는 지점
 
@@ -25,7 +29,11 @@ CLAUDE.md에 "rm -rf는 쓰지 마라"라고 적어두면 Claude는 대체로 �
 | `SubagentStop` | 서브 에이전트가 끝내려 할 때 | `stop_hook_active`, `agent_id`, `agent_transcript_path`, `agent_type`, `last_assistant_message` |
 | `PreCompact` | 컨텍스트 압축 직전 | `trigger`(수동/자동), `custom_instructions` |
 
-모든 이벤트에는 공통 필드가 붙는다. `session_id`, `transcript_path`, `cwd`, `permission_mode`, `hook_event_name`이다. 서브 에이전트 안에서 발동하면 `agent_id`, `agent_type`도 들어온다. 이 버전에는 위 표 말고도 `PostToolUseFailure`, `Notification`, `SessionEnd`, `PermissionRequest`, `SubagentStart` 등 이벤트가 더 있지만, 실무에서 손이 가는 건 표의 일곱 개다.
+모든 이벤트에는 공통 필드가 붙는다. `session_id`, `transcript_path`, `cwd`, `permission_mode`, `hook_event_name`이다.
+
+서브 에이전트 안에서 발동하면 `agent_id`, `agent_type`도 들어온다.
+
+이 버전에는 위 표 말고도 `PostToolUseFailure`, `Notification`, `SessionEnd`, `PermissionRequest`, `SubagentStart` 등 이벤트가 더 있지만, 실무에서 손이 가는 건 표의 일곱 개다.
 
 `PreToolUse`에서 `tool_input`의 모양은 도구마다 다르다. Bash는 `.tool_input.command`, Write와 Edit은 `.tool_input.file_path`다. 도구를 가리지 않는 훅을 쓰면 `// empty` 없이 `jq -r '.tool_input.command'`를 쓴 순간 Write 호출에서 문자열 `null`이 나온다.
 
@@ -56,7 +64,11 @@ sequenceDiagram
     C-->>U: 응답 종료
 ```
 
-`UserPromptSubmit`은 쓰임새가 하나 더 있다. exit 0일 때 stdout이 그대로 모델 컨텍스트에 붙는다. 현재 git 브랜치나 배포 환경 같은 값을 매 프롬프트에 자동으로 넣을 수 있다. `SessionStart`도 stdout이 모델에게 보이는 이벤트라서, 세션을 열 때 최근 커밋 요약을 넣는 용도로 쓴다. 나머지 이벤트의 stdout은 `ctrl+o` 트랜스크립트 모드에서 사람이 볼 수 있을 뿐 모델에게는 가지 않는다.
+`UserPromptSubmit`은 쓰임새가 하나 더 있다. exit 0일 때 stdout이 그대로 모델 컨텍스트에 붙는다.
+
+현재 git 브랜치나 배포 환경 같은 값을 매 프롬프트에 자동으로 넣을 수 있다.
+
+`SessionStart`도 stdout이 모델에게 보이는 이벤트라서, 세션을 열 때 최근 커밋 요약을 넣는 용도로 쓴다. 나머지 이벤트의 stdout은 `ctrl+o` 트랜스크립트 모드에서 사람이 볼 수 있을 뿐 모델에게는 가지 않는다.
 
 ## 종료 코드와 JSON 출력
 
@@ -76,7 +88,11 @@ flowchart TD
     G -->|continue false| K[Claude 자체를 멈춤<br/>stopReason을 사용자에게 표시]
 ```
 
-가장 많이 헷갈리는 부분은 exit 2와 그 외 비0 코드의 차이다. exit 2만 "차단하고 모델에게 이유를 알려준다"이고, exit 1이나 127(command not found)은 훅이 실패했다는 사실이 사용자 화면에 잠깐 뜨고 끝이다. 도구는 그대로 실행된다. 보안 훅을 짜면서 `exit 1`로 막았다고 생각하는 경우가 실제로 많다. 스크립트 안에서 `set -e`를 걸어두면 어디선가 실패한 명령 하나가 exit 1로 스크립트를 끝내고, 차단 훅이 통과 훅으로 바뀐다.
+가장 많이 헷갈리는 부분은 exit 2와 그 외 비0 코드의 차이다. exit 2만 "차단하고 모델에게 이유를 알려준다"이고, exit 1이나 127(command not found)은 훅이 실패했다는 사실이 사용자 화면에 잠깐 뜨고 끝이다.
+
+도구는 그대로 실행된다. 보안 훅을 짜면서 `exit 1`로 막았다고 생각하는 경우가 실제로 많다.
+
+스크립트 안에서 `set -e`를 걸어두면 어디선가 실패한 명령 하나가 exit 1로 스크립트를 끝내고, 차단 훅이 통과 훅으로 바뀐다.
 
 exit 2의 의미는 이벤트마다 다르다. 이 버전의 `cli.js`에 박혀 있는 문구를 정리하면 이렇다.
 
@@ -90,7 +106,11 @@ exit 2의 의미는 이벤트마다 다르다. 이 버전의 `cli.js`에 박혀 
 
 `UserPromptSubmit`에서 exit 2를 쓰면 방금 친 프롬프트가 사라진다. 시크릿이 들어간 프롬프트를 거르는 용도로는 맞지만, 사용자는 입력이 날아간 것처럼 느낀다. stderr에 이유를 적어두지 않으면 영문을 모른다.
 
-종료 코드 대신 JSON을 쓰는 이유는 세분화다. `PreToolUse`는 `hookSpecificOutput`에 `permissionDecision`을 `allow`, `deny`, `ask` 중 하나로 넣을 수 있다. exit 2는 "차단" 하나뿐인데, `ask`는 "확인은 받되 막지는 마라"를 표현한다. `git push`처럼 막기엔 과하고 자동 승인하기엔 불안한 명령에 맞는다. `updatedInput`으로 도구 인자를 고쳐서 넘기는 것도 된다.
+종료 코드 대신 JSON을 쓰는 이유는 세분화다. `PreToolUse`는 `hookSpecificOutput`에 `permissionDecision`을 `allow`, `deny`, `ask` 중 하나로 넣을 수 있다.
+
+exit 2는 "차단" 하나뿐인데, `ask`는 "확인은 받되 막지는 마라"를 표현한다. `git push`처럼 막기엔 과하고 자동 승인하기엔 불안한 명령에 맞는다.
+
+`updatedInput`으로 도구 인자를 고쳐서 넘기는 것도 된다.
 
 ```bash
 #!/usr/bin/env bash
@@ -148,7 +168,9 @@ flowchart TD
 | `.claude/settings.json` | 프로젝트, 팀 공유 | 커밋한다 |
 | `.claude/settings.local.json` | 이 저장소의 내 로컬 설정 | gitignore에 들어간다 |
 
-세 파일의 `hooks`는 덮어쓰지 않고 합쳐진다. 우선순위로 한쪽이 이기는 구조가 아니라, 같은 이벤트에 등록된 훅이 전부 돈다. 사용자 설정의 포매터 훅과 프로젝트 설정의 포매터 훅이 둘 다 있으면 같은 파일에 prettier가 두 번 돈다. 팀 공용 훅을 `.claude/settings.json`에 커밋했는데 개인 설정에도 비슷한 걸 넣어둔 사람이 결과가 이상하다고 할 때 가장 먼저 의심할 부분이다.
+세 파일의 `hooks`는 덮어쓰지 않고 합쳐진다. 우선순위로 한쪽이 이기는 구조가 아니라, 같은 이벤트에 등록된 훅이 전부 돈다.
+
+사용자 설정의 포매터 훅과 프로젝트 설정의 포매터 훅이 둘 다 있으면 같은 파일에 prettier가 두 번 돈다. 팀 공용 훅을 `.claude/settings.json`에 커밋했는데 개인 설정에도 비슷한 걸 넣어둔 사람이 결과가 이상하다고 할 때 가장 먼저 의심할 부분이다.
 
 아래 flowchart는 세 설정 파일의 훅이 한 목록으로 합쳐져 같은 이벤트에서 전부 도는 모습이다. 점선으로 이어진 두 스위치만 이 합쳐진 목록 자체를 끈다.
 
@@ -228,7 +250,15 @@ exit 0
 
 `rm -rf node_modules`, `cd x && rm -fr build/`, `/app/.env`, `/app/.env.local`은 exit 2로 막혔고, `ls -la`, `rm -r tmp`, `/app/env.ts`는 통과했다. 여기까지는 의도대로다.
 
-문제는 정규식 기반 차단이 우회가 쉽다는 점이다. 같은 스크립트에 `rm -r -f build`, `rm --recursive --force build`를 넣으면 둘 다 exit 0으로 통과한다. 플래그를 쪼개거나 긴 옵션을 쓰면 패턴이 못 잡는다. Claude가 악의적으로 우회하는 일은 드물지만, 첫 시도가 차단되면 다른 형태로 다시 시도하는 일은 흔하다. 훅은 "자주 일어나는 실수의 안전망"이고, 진짜 방어선이 필요한 명령은 `permissions.deny`나 샌드박스 쪽에 둬야 한다. `.env` 쪽은 도구가 Write와 Edit일 때만 막힌다. `cat > .env`나 `echo X >> .env` 같은 Bash 경유는 그대로 통과한다. Bash 명령에서 `.env`를 감지하는 규칙을 하나 더 넣어야 하는데, 그러려면 오탐(`.env.example` 읽기 등)을 감수해야 한다.
+문제는 정규식 기반 차단이 우회가 쉽다는 점이다. 같은 스크립트에 `rm -r -f build`, `rm --recursive --force build`를 넣으면 둘 다 exit 0으로 통과한다.
+
+플래그를 쪼개거나 긴 옵션을 쓰면 패턴이 못 잡는다. Claude가 악의적으로 우회하는 일은 드물지만, 첫 시도가 차단되면 다른 형태로 다시 시도하는 일은 흔하다.
+
+훅은 "자주 일어나는 실수의 안전망"이고, 진짜 방어선이 필요한 명령은 `permissions.deny`나 샌드박스 쪽에 둬야 한다.
+
+`.env` 쪽은 도구가 Write와 Edit일 때만 막힌다. `cat > .env`나 `echo X >> .env` 같은 Bash 경유는 그대로 통과한다.
+
+Bash 명령에서 `.env`를 감지하는 규칙을 하나 더 넣어야 하는데, 그러려면 오탐(`.env.example` 읽기 등)을 감수해야 한다.
 
 stderr 문구는 모델이 읽는다는 점을 생각해서 쓴다. "차단됨"만 적으면 Claude는 같은 명령을 변형해서 재시도한다. "삭제 대상을 명시하고 사용자 승인을 받아야 한다"처럼 다음 행동을 알려주면 사용자에게 물어보러 간다.
 
@@ -258,9 +288,17 @@ exit 0
 
 확장자 필터를 스크립트 안에서 거는 이유가 있다. matcher는 도구 이름만 보기 때문에 마크다운이나 YAML 편집에도 훅이 발동한다. 확장자는 스크립트에서 걸러야 한다. `.md` 경로를 넣으면 exit 0으로 바로 빠지는 것을 확인했다.
 
-`npx --no-install`을 붙인 건 이유가 있다. 이 샌드박스에는 prettier가 없어서, 옵션 없이 npx를 쓰면 네트워크에서 패키지를 받으려고 하고 훅이 거기서 멈춘다. `--no-install`로 두면 로컬에 없을 때 즉시 실패한다. 실제로 `app.js`를 넣어보니 prettier가 없는 환경에서 `npx canceled due to missing packages` 메시지와 함께 exit 2가 나왔다. 이 결과는 Claude에게 stderr로 전달되므로, 모델은 "prettier가 설치돼 있지 않다"는 사실을 알고 사용자에게 보고한다. 설치되지 않은 도구가 있는 환경에서는 `command -v`로 먼저 확인하고 exit 0으로 빠지는 쪽이 낫다. 모든 편집마다 에러를 모델에게 돌려주면 컨텍스트가 소모된다.
+`npx --no-install`을 붙인 건 이유가 있다. 이 샌드박스에는 prettier가 없어서, 옵션 없이 npx를 쓰면 네트워크에서 패키지를 받으려고 하고 훅이 거기서 멈춘다.
 
-`PostToolUse`의 exit 2는 이미 바뀐 파일을 되돌리지 못한다. 모델에게 "이 파일에 문제가 있다"는 알림이 갈 뿐이다. 포매터가 파일을 직접 고쳐 쓰면 모델이 가진 파일 내용과 디스크가 어긋나므로, 모델이 다음 Edit에서 `old_string`을 못 찾는 일이 생긴다. 이럴 때 Claude는 파일을 다시 읽고 시도하는데, 포매터가 줄바꿈을 많이 바꾸는 프로젝트라면 이 재읽기 비용이 편집마다 붙는다.
+`--no-install`로 두면 로컬에 없을 때 즉시 실패한다. 실제로 `app.js`를 넣어보니 prettier가 없는 환경에서 `npx canceled due to missing packages` 메시지와 함께 exit 2가 나왔다.
+
+이 결과는 Claude에게 stderr로 전달되므로, 모델은 "prettier가 설치돼 있지 않다"는 사실을 알고 사용자에게 보고한다.
+
+설치되지 않은 도구가 있는 환경에서는 `command -v`로 먼저 확인하고 exit 0으로 빠지는 쪽이 낫다. 모든 편집마다 에러를 모델에게 돌려주면 컨텍스트가 소모된다.
+
+`PostToolUse`의 exit 2는 이미 바뀐 파일을 되돌리지 못한다. 모델에게 "이 파일에 문제가 있다"는 알림이 갈 뿐이다.
+
+포매터가 파일을 직접 고쳐 쓰면 모델이 가진 파일 내용과 디스크가 어긋나므로, 모델이 다음 Edit에서 `old_string`을 못 찾는 일이 생긴다. 이럴 때 Claude는 파일을 다시 읽고 시도하는데, 포매터가 줄바꿈을 많이 바꾸는 프로젝트라면 이 재읽기 비용이 편집마다 붙는다.
 
 eslint는 `--fix` 없이 검사만 돌리고 위반을 stderr로 돌려주는 방식이 안전하다. 자동 수정이 코드 의미를 바꾸는 규칙이 몇 개 있다.
 
@@ -329,9 +367,13 @@ echo "$out" | tail -20 >&2
 exit 2
 ```
 
-항상 실패하는 `run-tests.sh`로 다섯 번 연속 호출해봤다. 첫 호출(`active=false`)은 1/3, 이어서 2/3, 3/3까지 exit 2였고 네 번째부터는 exit 0이었다. 새 사용자 턴에서는 `stop_hook_active`가 다시 `false`로 오니 카운터를 지워 처음부터 센다. 상한에 도달해서 풀어줄 때 stderr를 아무것도 남기지 않으면 사용자는 테스트가 실패한 채 끝났다는 걸 모른다. 실제로 쓸 때는 `systemMessage` JSON으로 "테스트 3회 실패, 사람이 확인 필요"를 한 줄 남기는 것이 좋다.
+항상 실패하는 `run-tests.sh`로 다섯 번 연속 호출해봤다. 첫 호출(`active=false`)은 1/3, 이어서 2/3, 3/3까지 exit 2였고 네 번째부터는 exit 0이었다.
 
-Stop 훅 안에서 `claude` CLI를 다시 부르는 구성은 같은 루프를 한 단계 더 깊게 만든다. 내부 세션도 Stop 훅을 가지고 있기 때문이다. 훅 안에서는 외부 프로세스만 호출한다.
+새 사용자 턴에서는 `stop_hook_active`가 다시 `false`로 오니 카운터를 지워 처음부터 센다.
+
+상한에 도달해서 풀어줄 때 stderr를 아무것도 남기지 않으면 사용자는 테스트가 실패한 채 끝났다는 걸 모른다. 실제로 쓸 때는 `systemMessage` JSON으로 "테스트 3회 실패, 사람이 확인 필요"를 한 줄 남기는 것이 좋다.
+
+Stop 훅 안에서 `claude` CLI를 다시 부르는 구성은 같은 루프를 한 단계 더 깊게 만든다. 내부 세션에도 Stop 훅이 있기 때문이다. 훅 안에서는 외부 프로세스만 호출한다.
 
 ## 훅이 조용히 안 도는 경우
 
@@ -351,7 +393,13 @@ flowchart TD
     E -->|exit 2| I[차단]
 ```
 
-**jq가 없는 환경.** 스크립트 첫 줄이 `jq`로 시작하는데 컨테이너나 새 노트북에 `jq`가 없으면 `jq: command not found`가 나온다. 그런데 스크립트 마지막 줄이 `exit 0`이면 전체가 exit 0이라 통과한다. 위 `guard.sh`에서 `jq`를 없는 명령(`jqx`)으로 바꿔 `rm -rf /`를 넣어봤다. stderr에 `command not found`가 세 줄 찍혔는데 종료 코드는 0이었다. 도구는 그대로 실행된다. 이 stderr는 모델에게도 가지 않는다. 팀 저장소에 커밋된 보안 훅이 `jq` 없는 동료 PC에서만 무효가 되는 식이다.
+**jq가 없는 환경.** 스크립트 첫 줄이 `jq`로 시작하는데 컨테이너나 새 노트북에 `jq`가 없으면 `jq: command not found`가 나온다. 그런데 스크립트 마지막 줄이 `exit 0`이면 전체가 exit 0이라 통과한다.
+
+위 `guard.sh`에서 `jq`를 없는 명령(`jqx`)으로 바꿔 `rm -rf /`를 넣어봤다. stderr에 `command not found`가 세 줄 찍혔는데 종료 코드는 0이었다.
+
+도구는 그대로 실행된다. 이 stderr는 모델에게도 가지 않는다.
+
+팀 저장소에 커밋된 보안 훅이 `jq` 없는 동료 PC에서만 무효가 되는 식이다.
 
 스크립트 맨 위에 `jq` 존재 확인을 넣어서 없으면 exit 2로 닫는다. 사용 가능한 상태가 아닌 훅은 통과시키지 않는 쪽(fail closed)이 보안 용도에서는 맞다.
 
@@ -367,11 +415,19 @@ command -v jq >/dev/null || { echo "jq 를 찾지 못했다. 훅이 동작하지
 
 **matcher 오타와 대소문자.** `bash`, `edit`처럼 소문자로 쓰면 아무 도구에도 안 걸린다. 정규식 문법 오류도 에러 없이 매칭 실패로 처리된다.
 
-**타임아웃.** 훅은 `timeout`(초 단위)을 개별로 줄 수 있고, 지나면 프로세스가 종료돼 비정상 종료로 처리된다. 즉 도구는 그대로 실행된다. 기본값은 버전마다 다르다. 예전 문서에는 60초라고 나오는데, 2.1.111의 `cli.js`에서 도구 훅 기본 타임아웃(`TOOL_HOOK_EXECUTION_TIMEOUT_MS`)은 600000ms, 즉 10분이다. 60초를 쓰는 건 `agent` 타입 훅뿐이다. 버전이 바뀌면 달라질 수 있으니 `timeout`을 명시한다. 편집마다 도는 `PostToolUse` 훅은 10~30초, 테스트를 도는 `Stop` 훅은 120초 정도로 잡는다. 타임아웃이 넉넉하면 느린 훅 때문에 사용자가 멈춘 것처럼 느끼는 시간이 그만큼 늘어난다.
+**타임아웃.** 훅은 `timeout`(초 단위)을 개별로 줄 수 있고, 지나면 프로세스가 종료돼 비정상 종료로 처리된다. 즉 도구는 그대로 실행된다.
+
+기본값은 버전마다 다르다. 예전 문서에는 60초라고 나오는데, 2.1.111의 `cli.js`에서 도구 훅 기본 타임아웃(`TOOL_HOOK_EXECUTION_TIMEOUT_MS`)은 600000ms, 즉 10분이다.
+
+60초를 쓰는 건 `agent` 타입 훅뿐이다. 버전이 바뀌면 달라질 수 있으니 `timeout`을 명시한다.
+
+편집마다 도는 `PostToolUse` 훅은 10~30초, 테스트를 도는 `Stop` 훅은 120초 정도로 잡는다. 타임아웃이 넉넉하면 느린 훅 때문에 사용자가 멈춘 것처럼 느끼는 시간이 그만큼 늘어난다.
 
 **병렬 실행.** 같은 이벤트에 맞는 훅은 병렬로 실행된다고 보고 설계한다. 이 부분은 세션을 띄워 직접 재현하지 못했다. 같은 `PostToolUse`에 prettier 훅과 eslint 훅이 걸려 있으면 같은 파일을 두 프로세스가 동시에 건드릴 수 있다. 순서에 기대는 구성(포매터 다음에 린터)은 한 스크립트 안에서 순차 호출로 묶는다.
 
-**로그를 못 보는 문제.** 훅이 안 도는지 확인하려면 `claude --debug hooks`로 띄우면 훅 로딩과 실행 결과가 나온다. 이 CLI에는 `--include-hook-events`(stream-json 출력 전용)도 있다. 가장 단순한 확인법은 스크립트 첫 줄에 `date >> /tmp/hook.log`를 넣는 것이다. 파일이 안 생기면 스크립트까지 가지 못한 것이고, 생기는데 동작이 이상하면 스크립트 안의 문제다.
+**로그를 못 보는 문제.** 훅이 안 도는지 확인하려면 `claude --debug hooks`로 띄우면 훅 로딩과 실행 결과가 나온다. 이 CLI에는 `--include-hook-events`(stream-json 출력 전용)도 있다.
+
+가장 단순한 확인법은 스크립트 첫 줄에 `date >> /tmp/hook.log`를 넣는 것이다. 파일이 안 생기면 스크립트까지 가지 못한 것이고, 생기는데 동작이 이상하면 스크립트 안의 문제다.
 
 ## Hook, Skill, CLAUDE.md, permissions deny
 
@@ -384,7 +440,11 @@ command -v jq >/dev/null || { echo "jq 를 찾지 못했다. 훅이 동작하지
 | CLAUDE.md | 모델이 읽고 따름 | 없음, 대체로 지킴 | 전체 내용 | 프로젝트 규칙, 코드 스타일, 명령어 목록 |
 | permissions deny | 하네스(규칙 매칭) | 도구 호출 자체를 차단 | 거부 메시지만 | 도구 단위 금지(`Bash(rm:*)`, `Read(.env)`) |
 
-hook과 permissions deny는 둘 다 하네스가 강제하지만 표현력이 다르다. deny는 도구 이름과 인자 패턴만 보는 선언형 규칙이라 빠르고 예측이 쉽다. 훅은 코드라서 "main 브랜치에 있을 때만 커밋 금지"처럼 상태를 보는 조건이 가능하다. 대신 위에서 본 것처럼 스크립트가 깨지면 조용히 열린다. 반드시 막아야 하는 것은 deny에 먼저 쓰고, 상황을 봐야 하는 것만 훅으로 쓴다.
+hook과 permissions deny는 둘 다 하네스가 강제하지만 표현력이 다르다. deny는 도구 이름과 인자 패턴만 보는 선언형 규칙이라 빠르고 예측이 쉽다.
+
+훅은 코드라서 "main 브랜치에 있을 때만 커밋 금지"처럼 상태를 보는 조건이 가능하다. 대신 위에서 본 것처럼 스크립트가 깨지면 조용히 열린다.
+
+반드시 막아야 하는 것은 deny에 먼저 쓰고, 상황을 봐야 하는 것만 훅으로 쓴다.
 
 Skill과 CLAUDE.md는 모델이 읽는 지시다. "커밋 메시지를 분석해서 형식에 맞게 다시 써라"는 판단이 필요하니 Skill이다. "커밋 메시지에 이슈 번호가 없으면 거부한다"는 판단이 필요 없는 검사라서 훅이다. 훅이 거부하고 Claude가 거부 사유를 읽고 고치는 흐름이 둘을 이어준다.
 
@@ -400,6 +460,12 @@ flowchart TD
     F -->|예| G[permissions deny]
     F -->|아니오, 상태나 조건을 봐야 함| H[Hook]
     H --> I[깨지면 조용히 열리므로<br/>fail closed 여부를 정한다]
-``` CLAUDE.md에 길게 적은 체크리스트를 Claude가 일부만 수행하는 경우, 그중 기계적으로 검사할 수 있는 항목을 훅으로 빼면 CLAUDE.md도 짧아진다.
+```
 
-훅 자체의 단점도 있다. 매 도구 호출마다 프로세스를 띄우므로 `PreToolUse`에 무거운 스크립트를 걸면 모든 Bash 호출이 느려진다. 스크립트에서 `jq`를 여러 번 호출하는 것도 한 번에 묶는 편이 낫다(`jq -r '[.tool_name, .tool_input.command // ""] | @tsv'` 식). 그리고 훅은 CLAUDE.md와 달리 저장소 안의 스크립트를 실행하므로, 낯선 저장소를 clone해서 열 때 `.claude/settings.json`의 훅이 내 계정 권한으로 돌 수 있다. 신뢰 여부를 묻는 창에서 확인하기 전에는 열지 않는다.
+CLAUDE.md에 길게 적은 체크리스트를 Claude가 일부만 수행하는 경우, 그중 기계적으로 검사할 수 있는 항목을 훅으로 빼면 CLAUDE.md도 짧아진다.
+
+훅 자체의 단점도 있다. 매 도구 호출마다 프로세스를 띄우므로 `PreToolUse`에 무거운 스크립트를 걸면 모든 Bash 호출이 느려진다.
+
+스크립트에서 `jq`를 여러 번 호출하는 것도 한 번에 묶는 편이 낫다(`jq -r '[.tool_name, .tool_input.command // ""] | @tsv'` 식).
+
+그리고 훅은 CLAUDE.md와 달리 저장소 안의 스크립트를 실행하므로, 낯선 저장소를 clone해서 열 때 `.claude/settings.json`의 훅이 내 계정 권한으로 돌 수 있다. 신뢰 여부를 묻는 창에서 확인하기 전에는 열지 않는다.
