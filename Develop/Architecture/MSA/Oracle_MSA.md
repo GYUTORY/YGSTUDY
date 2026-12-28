@@ -1,7 +1,7 @@
 ---
 title: "Oracle에서의 MSA"
-tags: [microservices, architecture]
-updated: 2026-07-03
+tags: [microservices, architecture, rdbms, security]
+updated: 2026-12-28
 ---
 
 # Oracle에서의 MSA
@@ -44,6 +44,33 @@ CREATE USER payment_svc IDENTIFIED BY ...
 라이선스를 반드시 확인해야 한다. 19c 기준으로 CDB에 PDB 3개까지는 Multitenant 옵션 없이 쓸 수 있지만, 4개째부터는 Multitenant 옵션 라이선스를 따로 사야 한다(버전별로 규칙이 바뀌므로 계약을 확인해야 한다). MSA는 서비스가 수십 개인데 PDB 3개 제한은 의미가 없다. 결국 Multitenant를 제대로 쓰려면 옵션 비용이 붙는다.
 
 ### 실무 선택 기준
+
+세 방식은 무엇을 공유하느냐로 갈린다. 아래 그림에서 서비스가 같은 상자로 모이는 지점이 장애가 번지는 지점이다.
+
+```mermaid
+flowchart TB
+    subgraph I["인스턴스 분리"]
+        direction TB
+        IA["order_svc"] --> IDA["인스턴스 A<br/>SGA, processes, 리두 전용"]
+        IB["payment_svc"] --> IDB["인스턴스 B<br/>SGA, processes, 리두 전용"]
+    end
+    subgraph S["스키마 분리"]
+        direction TB
+        SA["order_svc"] --> SSA["order_svc 스키마"]
+        SB["payment_svc"] --> SSB["payment_svc 스키마"]
+        SSA --> SDB["DB 하나<br/>딕셔너리, SGA, processes, 리두 공유"]
+        SSB --> SDB
+    end
+    subgraph P["PDB 분리"]
+        direction TB
+        PA["order_svc"] --> PPA["ORDER_PDB<br/>딕셔너리, 유저 분리"]
+        PB["payment_svc"] --> PPB["PAYMENT_PDB<br/>딕셔너리, 유저 분리"]
+        PPA --> CDB["CDB 인스턴스<br/>SGA, processes, 리두 공유"]
+        PPB --> CDB
+    end
+```
+
+PDB로 나눠도 `processes`와 리두 로그는 CDB 전체가 같이 쓴다. PDB마다 `sessions` 상한을 따로 걸 수는 있어서, 한 서비스가 세션을 독차지하는 상황은 스키마 분리보다 막기 쉽다.
 
 정답은 규모와 라이선스 계약에 달렸다.
 
@@ -88,33 +115,301 @@ SELECT owner, db_link, host, created FROM dba_db_links ORDER BY owner;
 
 이 쿼리 결과가 서비스 개수보다 많으면 이미 강결합이 상당히 진행된 상태다.
 
+## DB Link를 걷어낼 때 레거시 스키마 앞에 두는 ACL
+
+DB Link를 지우려면 조인하던 데이터를 다른 경로로 가져와야 한다. 결제 API가 이미 있으면 바꿔 부르면 끝이지만, 대개 상대는 API가 없는 레거시 스키마다. 이때 링크만 떼고 레거시 테이블을 직접 읽는 쿼리를 서비스 여기저기에 심으면 결합의 모양만 바뀐다. `PAY_STAT_CD = '20'` 같은 조건이 order_svc 곳곳에 남기 때문이다.
+
+그래서 레거시 앞에 Anti-Corruption Layer(ACL)를 하나 둔다. 레거시 테이블명, 컬럼명, 코드값을 아는 코드를 그 안에 가두는 번역 계층이다. 계층을 나누는 방법과 오역을 막는 방법은 [Anti-Corruption Layer](../DDD/Anti_Corruption_Layer.md)에 있고, 여기서는 Oracle 스키마를 상대할 때 생기는 일만 다룬다.
+
+```mermaid
+flowchart LR
+    subgraph BEFORE["전: DB Link 직접 조인"]
+        direction LR
+        Q1["주문 목록 쿼리"] -->|"JOIN @payment_link"| L1[("레거시 PAY_MST")]
+        Q2["정산 배치 쿼리"] -->|"JOIN @payment_link"| L1
+        Q3["취소 처리 쿼리"] -->|"JOIN @payment_link"| L1
+    end
+    subgraph AFTER["후: ACL 경유"]
+        direction LR
+        U1["주문 목록"] --> PORT["PaymentReader<br/>포트"]
+        U2["정산 배치"] --> PORT
+        U3["취소 처리"] --> PORT
+        PORT --> A["ACL<br/>Adapter, Translator"]
+        A -->|"이관 중: 읽기 전용 계정"| L2[("레거시 PAY_MST")]
+        A -.->|"이관 후: REST"| API["결제 서비스 API"]
+    end
+```
+
+이관 중에는 ACL도 레거시 DB를 직접 읽는다. 결합이 사라진 건 아니고 한 군데로 모인 상태다. 점선으로 바꾸는 작업이 클래스 하나 교체로 끝나게 만드는 것이 이 단계의 목적이다.
+
+### 레거시 컬럼과 코드값 변환
+
+예로 들 레거시 테이블은 이렇게 생겼다.
+
+| 레거시 컬럼 | 값 | 서비스 모델 |
+|---|---|---|
+| `ORD_NO CHAR(12)` | `202603140001` | `orderId` |
+| `PAY_STAT_CD CHAR(4)` | `'10  '` 대기, `'20  '` 승인, `'21  '` 부분 환불, `'90  '`·`'91  '` 취소 | `PaymentStatus` |
+| `PAY_AMT NUMBER` | `35000` | `paidAmount` |
+| `PAY_DTM VARCHAR2(14)` | `20260314083000`, 미결제는 `99991231235959` | `Optional<Instant> paidAt` |
+
+```java
+record LegacyPaymentRow(String ordNo, String payStatCd, BigDecimal payAmt, String payDtm) {}
+
+@Component
+class LegacyPaymentTranslator {
+
+    private static final ZoneId LEGACY_ZONE = ZoneId.of("Asia/Seoul");
+    private static final String NOT_PAID_YET = "99991231235959";
+    private static final DateTimeFormatter PAY_DTM =
+            DateTimeFormatter.ofPattern("uuuuMMddHHmmss").withResolverStyle(ResolverStyle.STRICT);
+
+    PaymentSummary toSummary(LegacyPaymentRow row) {
+        return new PaymentSummary(
+                row.ordNo().strip(),
+                toStatus(row.payStatCd()),
+                row.payAmt(),
+                toPaidAt(row.payDtm()));
+    }
+
+    PaymentStatus toStatus(String payStatCd) {
+        return switch (payStatCd == null ? "" : payStatCd.strip()) {
+            case "10" -> PaymentStatus.PENDING;
+            case "20" -> PaymentStatus.PAID;
+            case "21" -> PaymentStatus.PARTIALLY_REFUNDED;
+            case "90", "91" -> PaymentStatus.CANCELLED;
+            default -> PaymentStatus.UNDETERMINED;
+        };
+    }
+
+    Optional<Instant> toPaidAt(String payDtm) {
+        if (payDtm == null || NOT_PAID_YET.equals(payDtm)) return Optional.empty();
+        return Optional.of(LocalDateTime.parse(payDtm, PAY_DTM).atZone(LEGACY_ZONE).toInstant());
+    }
+}
+```
+
+`CHAR(4)` 컬럼은 JDBC로 읽으면 `"20  "`처럼 공백이 붙어 온다. `strip()`을 빼먹으면 모든 행이 `UNDETERMINED`가 된다. 모르는 코드를 실패나 취소로 떨어뜨리지 않는 이유는 위에 링크한 ACL 문서에 적어뒀다.
+
+조회는 포트 구현체 한 곳에서만 한다.
+
+```java
+public interface PaymentReader {
+    Map<String, PaymentSummary> findByOrderIds(List<String> orderIds);
+}
+
+@Repository
+class LegacyPaymentAdapter implements PaymentReader {
+
+    private static final int IN_LIMIT = 1000;
+    private static final String SELECT_PAYMENTS = """
+            SELECT ord_no, pay_stat_cd, pay_amt, pay_dtm
+            FROM legacy_pay.pay_mst
+            WHERE ord_no IN (:orderIds)
+            """;
+
+    private final NamedParameterJdbcTemplate legacyJdbc;
+    private final LegacyPaymentTranslator translator;
+
+    LegacyPaymentAdapter(NamedParameterJdbcTemplate legacyJdbc, LegacyPaymentTranslator translator) {
+        this.legacyJdbc = legacyJdbc;
+        this.translator = translator;
+    }
+
+    @Override
+    public Map<String, PaymentSummary> findByOrderIds(List<String> orderIds) {
+        Map<String, PaymentSummary> found = new HashMap<>();
+        for (int from = 0; from < orderIds.size(); from += IN_LIMIT) {
+            List<String> chunk = orderIds.subList(from, Math.min(from + IN_LIMIT, orderIds.size()));
+            legacyJdbc.query(SELECT_PAYMENTS, Map.of("orderIds", chunk), rs -> {
+                PaymentSummary summary = translator.toSummary(new LegacyPaymentRow(
+                        rs.getString("ord_no"), rs.getString("pay_stat_cd"),
+                        rs.getBigDecimal("pay_amt"), rs.getString("pay_dtm")));
+                found.put(summary.orderId(), summary);
+            });
+        }
+        return found;
+    }
+}
+```
+
+단건 조회만 있는 포트를 만들면 주문 목록 100건에 쿼리 100번이 나간다. 조인을 떼어낸 자리에는 처음부터 묶음 조회를 둔다. 1000개씩 자르는 것은 19c의 IN 목록 상한(`ORA-01795`) 때문이다.
+
+`CHAR` 컬럼은 조건절에서도 문제를 일으킨다. 바인드 값은 `VARCHAR2`로 넘어가 공백까지 비교하므로, 주문번호가 12자리보다 짧은 행은 오류 없이 0건이 나온다. 자릿수가 들쭉날쭉하면 바인드 값을 12자리로 채워 넘긴다. 컬럼 쪽에 `TRIM()`을 씌우면 일반 인덱스를 못 탄다.
+
+### 조인을 떼면서 잃는 것
+
+DB Link 조인은 나쁜 결합이지만 공짜로 해주던 일이 있다. 옮기기 전에 쿼리마다 확인한다.
+
+- 결제 상태로 거르고 정렬한 뒤 페이징하던 화면은 묶음 조회로 대체되지 않는다. 주문 100건을 뽑은 다음 결제 상태로 거르면 페이지마다 건수가 달라진다. 이런 화면은 결제 이벤트를 받아 order_svc 쪽에 조회용 컬럼을 두고 채운다.
+- 주문과 결제를 따로 읽으니 두 조회 사이에 결제가 취소되면 어긋난 조합이 보인다. 화면 표시라면 넘어가고, 환불 판단처럼 돈이 걸린 곳은 결제 쪽에 최종 확인을 맡긴다.
+- 링크 너머로 `UPDATE`하던 코드는 읽기용 ACL로 못 옮긴다. 하나였던 트랜잭션이 둘로 갈라지므로 아웃박스나 Saga로 다시 설계한다.
+
+### 이관 단계
+
+먼저 링크를 누가 쓰는지 찾는다. 뷰와 패키지는 딕셔너리에 남고, 애플리케이션이 던지는 SQL은 커서 캐시에서 찾아야 한다.
+
+```sql
+-- 뷰, 프로시저, 패키지가 참조하는 링크
+SELECT owner, name, type, referenced_owner, referenced_name, referenced_link_name
+FROM dba_dependencies
+WHERE referenced_link_name IS NOT NULL;
+
+-- 애플리케이션 SQL. 커서 캐시에 남아 있는 것만 보인다
+SELECT parsing_schema_name, module, sql_id, last_active_time
+FROM gv$sql
+WHERE UPPER(sql_fulltext) LIKE '%@PAYMENT_LINK%';
+```
+
+`gv$sql`은 밀려난 커서를 보여주지 않는다. 하루 한 번 조회해서 끝내면 월말 배치가 빠진다. 주기적으로 결과를 쌓고 소스 저장소 검색도 같이 한다. 동의어(`CREATE SYNONYM payment FOR payment@payment_link`)로 감싼 경우는 SQL에 `@`가 안 보이므로 `dba_synonyms.db_link`도 확인한다.
+
+목록이 나오면 이 순서로 옮긴다.
+
+```mermaid
+flowchart TD
+    A["링크 사용처 수집"] --> B["포트와 ACL 추가<br/>레거시는 읽기 전용 계정으로"]
+    B --> C["기존 조인과 ACL 결과를<br/>같이 돌려 비교"]
+    C --> D{"불일치가 남았나"}
+    D -->|"예"| E["코드표, 날짜 규칙 보정"]
+    E --> C
+    D -->|"아니오"| F["읽기를 ACL로 전환<br/>쓰기는 아웃박스, Saga로 분리"]
+    F --> G["링크 전용 계정 잠금<br/>가장 긴 배치 주기만큼 관찰"]
+    G --> H["DROP DATABASE LINK"]
+    H --> I["ACL 내부를<br/>결제 API 호출로 교체"]
+```
+
+비교 단계를 건너뛰면 문서에 없던 코드값이 운영에서 나온다. 응답은 계속 기존 조인 결과로 내보내고 차이만 로그에 남긴다.
+
+링크를 바로 `DROP`하지 않고 계정부터 잠그는 것은 되돌리기 쉬워서다. 빠뜨린 사용처가 나오면 `ALTER USER ... ACCOUNT UNLOCK`으로 바로 살린다. 앞의 예제처럼 링크가 `payment_svc` 계정으로 붙어 있다면 그대로 잠그는 순간 결제 서비스까지 접속이 끊긴다. 링크 전용 계정을 먼저 만들어 갈아끼운다. 잠금은 새 접속만 막으므로 이미 열린 링크 세션은 따로 끊어야 관찰 결과를 믿을 수 있다.
+
+## PL/SQL에서 외부를 호출할 때의 네트워크 ACL
+
+Oracle에는 이름이 같은 다른 ACL이 있다. `UTL_HTTP` 같은 패키지로 DB 안에서 외부를 호출할 때 검사하는 접근 제어 목록(Access Control List)이다. 바로 위에서 다룬 Anti-Corruption Layer와는 약자만 같다. 회의에서 "ACL 추가해 주세요"라고 하면 개발자와 DBA가 서로 다른 작업을 떠올리니 풀어서 말하는 편이 낫다.
+
+| | Anti-Corruption Layer | Oracle 네트워크 ACL |
+|---|---|---|
+| 정체 | 애플리케이션 코드의 번역 계층 | DB에 저장되는 권한 목록 |
+| 막는 것 | 외부 모델이 도메인으로 새는 것 | 허용 안 한 호스트로 나가는 접속 |
+| 관리 주체 | 서비스 개발팀 | DBA |
+| 없으면 | 레거시 코드값이 서비스에 퍼진다 | `ORA-24247`로 호출이 실패한다 |
+
+### ORA-24247이 나는 이유
+
+11g부터 `UTL_TCP`, `UTL_HTTP`, `UTL_SMTP`, `UTL_MAIL`, `UTL_INADDR`는 패키지 실행 권한과 별개로 호스트별 네트워크 권한을 검사한다. 10g에서 올라온 PL/SQL이 코드 변경 없이 깨지는 대표 원인이다.
+
+```
+ORA-29273: HTTP request failed
+ORA-24247: network access denied by access control list (ACL)
+```
+
+`ORA-29273`은 HTTP 호출이 실패했다는 겉포장이라 이것만 로그에 남기면 원인을 모른다. 뒤에 붙는 오류까지 봐야 한다. 네트워크 ACL을 통과한 뒤에 나는 오류와 구분하면 이렇다.
+
+```mermaid
+flowchart TD
+    A["payment_svc 프로시저가<br/>UTL_HTTP 호출"] --> B{"대상 호스트, 포트에<br/>payment_svc의 ACE가 있나"}
+    B -->|"없음"| E1["ORA-24247<br/>네트워크 ACL 추가"]
+    B -->|"있음"| C{"TCP 연결"}
+    C -->|"실패"| E2["ORA-12535, ORA-12541 등<br/>방화벽, 라우팅 확인"]
+    C -->|"성공"| D{"TLS 인증서 검증"}
+    D -->|"실패"| E3["ORA-29024<br/>Oracle Wallet 확인"]
+    D -->|"성공"| F["HTTP 응답"]
+```
+
+`ORA-24247`은 패킷이 나가기 전에 DB가 거절한 것이다. 방화벽 팀에 문의해도 로그가 없다.
+
+### 서비스 유저별로 최소 허용
+
+12c부터는 `APPEND_HOST_ACE` 하나로 등록한다. 11g의 `CREATE_ACL`, `ADD_PRIVILEGE`, `ASSIGN_ACL` 조합은 12c에서 deprecated 됐다.
+
+```sql
+-- payment_svc가 있는 PDB에 관리자로 접속해서 실행
+BEGIN
+  DBMS_NETWORK_ACL_ADMIN.APPEND_HOST_ACE(
+    host       => 'api.pg.example.com',
+    lower_port => 443,
+    upper_port => 443,
+    ace        => xs$ace_type(
+                    privilege_list => xs$name_list('http'),
+                    principal_name => 'PAYMENT_SVC',
+                    principal_type => xs_acl.ptype_db));
+END;
+/
+```
+
+급하다고 `host => '*'`에 `principal_name => 'PUBLIC'`으로 열어두는 경우가 있다. 이러면 order_svc 스키마에 SQL 인젝션이 하나만 있어도 `UTL_HTTP`로 데이터를 밖으로 빼낼 통로가 생긴다. 스키마를 나눠 격리한 의미도 줄어든다. 서비스마다 자기가 부르는 호스트와 포트만 연다.
+
+권한은 `UTL_HTTP`만 쓰면 `http`로 충분하다. `connect`는 `UTL_TCP` 소켓 접속까지 허용하니 필요할 때만 준다. `resolve`는 `UTL_INADDR`로 이름을 조회할 때 쓰고, 포트 범위를 지정한 항목에는 넣을 수 없다.
+
+등록했는데도 `ORA-24247`이 계속 나면 이 순서로 본다.
+
+- 프로시저 소유자가 누구인가. 기본인 정의자 권한(definer's rights) 프로시저는 호출한 유저가 아니라 소유자의 권한으로 검사받는다. `app_user`가 `payment_svc.call_pg`를 실행하면 ACE는 `PAYMENT_SVC`에 있어야 한다.
+- 등록한 호스트가 URL의 호스트와 같은가. 이름으로 등록하고 IP로 호출하면 다른 대상이다.
+- 더 구체적인 항목이 가로채고 있지 않은가. `api.pg.example.com`의 ACL이 있으면 `*.example.com`보다 우선한다. 와일드카드에 추가한 권한이 안 먹는 이유가 대개 이것이다.
+- 다른 PDB에 등록하지 않았는가.
+- 응답이 리다이렉트인가. `UTL_HTTP`는 리다이렉트를 따라가므로 이동한 호스트도 허용 대상이어야 한다.
+
+### 현재 허용 목록 조회
+
+```sql
+SELECT host, lower_port, upper_port, ace_order,
+       grant_type, principal, privilege
+FROM dba_host_aces
+ORDER BY host, lower_port, ace_order;
+
+-- 과하게 열린 항목
+SELECT host, lower_port, upper_port, principal, privilege
+FROM dba_host_aces
+WHERE grant_type = 'GRANT'
+  AND (host = '*' OR principal = 'PUBLIC' OR lower_port IS NULL);
+```
+
+`lower_port`가 비어 있으면 포트 제한이 없다는 뜻이다. `resolve`만 준 항목도 같이 걸리니 `privilege`를 보고 거른다. 안 쓰는 항목은 같은 인자로 `REMOVE_HOST_ACE`를 불러 지운다.
+
+권한을 열었다고 PL/SQL에서 외부를 부르는 구조가 괜찮아지는 건 아니다. 트랜잭션 안에서 `UTL_HTTP`를 부르면 응답이 올 때까지 행 락과 세션을 잡고 있고, 롤백해도 나간 요청은 돌아오지 않는다. 새로 만드는 연동이라면 PL/SQL에서는 아웃박스에 INSERT만 하고 호출은 애플리케이션이 맡는다. 네트워크 ACL은 당장 못 옮기는 레거시 프로시저 몫으로 좁혀 둔다.
+
 ## 분산 트랜잭션: Oracle XA와 2PC가 안티패턴인 이유
 
 여러 서비스의 DB를 하나의 트랜잭션으로 묶고 싶은 유혹은 항상 있다. 주문을 넣으면서 재고를 까고 결제를 잡는 걸 all-or-nothing으로 하고 싶다. Oracle은 이걸 두 가지로 지원한다. XA(Java의 `XADataSource`로 애플리케이션이 여러 리소스를 2PC로 묶는 것)와 DB Link 분산 트랜잭션(서로 다른 인스턴스의 테이블을 하나의 트랜잭션에서 갱신하는 것)이다. 둘 다 내부적으로 2PC(Two-Phase Commit)를 쓴다.
 
-2PC의 흐름은 이렇다.
+2PC의 흐름에서 봐야 할 구간은 리소스가 ready를 보낸 뒤 commit을 받기 전이다.
 
-```
-Coordinator                Resource A              Resource B
-    |------- prepare ------->|                        |
-    |------- prepare -------------------------------->|
-    |<------ ready ----------|                        |
-    |<------ ready -----------------------------------|
-    |------- commit -------->|                        |
-    |------- commit --------------------------------->|
+```mermaid
+sequenceDiagram
+    participant C as Coordinator
+    participant A as Resource A
+    participant B as Resource B
+
+    C->>A: prepare
+    A->>A: 리두 기록, 행 락 유지
+    A-->>C: ready
+    C->>B: prepare
+    B->>B: 리두 기록, 행 락 유지
+    B-->>C: ready
+    Note over A,B: 스스로 커밋도 롤백도 못 하는 구간
+    alt 정상
+        C->>A: commit
+        A-->>C: 완료, 락 해제
+        C->>B: commit
+        B-->>C: 완료, 락 해제
+    else A에 commit 전달 후 Coordinator 장애
+        C->>A: commit
+        A->>A: 커밋, 락 해제
+        Note over C: 장애 발생
+        Note over B: in-doubt 발생 지점<br/>dba_2pc_pending에 prepared로 남고 락 유지
+    end
 ```
 
 prepare 단계에서 모든 리소스가 "커밋할 준비 됐다"고 답하면, coordinator가 commit을 뿌린다. 여기서 MSA에 치명적인 문제가 두 가지다.
 
-첫째, prepare와 commit 사이에 리소스가 잠긴다. A가 prepare로 "ready" 하고 나서 B의 응답을 기다리는 동안, A가 건드린 행(row)들은 잠긴 채로 커밋도 롤백도 못 한다. 이 상태에서 coordinator가 죽으면 그 트랜잭션은 in-doubt(미결) 상태가 되어 무한정 락을 잡는다. 서비스 하나가 느려지면 그 락을 기다리는 다른 서비스가 줄줄이 멈춘다. 마이크로서비스의 독립성이 근본적으로 깨진다.
+첫째, prepare와 commit 사이에 리소스가 잠긴다. A가 prepare로 "ready" 하고 나서 B의 응답을 기다리는 동안, A가 건드린 행(row)들은 잠긴 채로 커밋도 롤백도 못 한다. 이 상태에서 coordinator가 죽으면 그 트랜잭션은 in-doubt(미결) 상태가 되어 락을 놓지 않는다. DB Link 트랜잭션은 연결이 돌아오면 RECO 프로세스가 자동으로 정리하지만, 그 전에 같은 행을 건드리는 세션은 `ORA-01591`을 받는다. 서비스 하나가 느려지면 그 락을 기다리는 다른 서비스가 줄줄이 멈춘다. 마이크로서비스의 독립성이 근본적으로 깨진다.
 
-둘째, 실제로 자주 터지는 게 타임아웃이다. DB Link 분산 트랜잭션에서 원격 노드 응답이 `distributed_lock_timeout`(기본 60초)을 넘기면 이 오류가 난다.
+둘째, 실제로 자주 터지는 게 타임아웃이다. DB Link를 거친 문장이 다른 트랜잭션이 잡은 행 락을 `distributed_lock_timeout`(기본 60초)보다 오래 기다리면 이 오류가 난다.
 
 ```
 ORA-02049: timeout: distributed transaction waiting for lock
 ```
 
-원격 노드가 잠깐 느려지거나 네트워크가 출렁이면 바로 발생한다. 네트워크가 항상 흔들리는 게 전제인 MSA 환경에서 60초 락 대기는 재앙이다.
+원격 노드가 느려지거나 네트워크가 출렁이면 분산 트랜잭션이 락을 쥐는 시간이 길어지고, 그 락을 기다리던 쪽에서 이 오류가 터진다. 네트워크가 항상 흔들리는 게 전제인 MSA 환경에서 60초 락 대기는 재앙이다.
 
 in-doubt 트랜잭션이 남으면 이렇게 확인하고 강제 정리한다.
 
@@ -135,7 +430,7 @@ ROLLBACK FORCE '<local_tran_id>';
 
 결론은 MSA에서 서비스 간 원자성이 필요하면 2PC가 아니라 Saga나 아웃박스로 최종적 일관성(eventual consistency)을 받아들이는 것이다. 즉시 정합성을 포기하는 대신 서비스의 독립성과 가용성을 얻는다. Saga는 [Saga_패턴_및_분산_트랜잭션](Saga_패턴_및_분산_트랜잭션.md), 아웃박스는 [트랜잭셔널_아웃박스_패턴](트랜잭셔널_아웃박스_패턴.md)에서 다룬다. 여기서는 그 구현을 Oracle로 할 때의 디테일을 본다.
 
-XA를 정말로 못 피하는 경우가 있긴 하다. 레거시 EJB 컨테이너나 상용 패키지가 XA를 강제할 때다. 그럴 때는 XA 참여 리소스를 최소한으로 줄이고, `distributed_lock_timeout`을 짧게(예: 10초) 잡아서 락 대기가 오래 끌리지 않게 하는 방어가 최선이다.
+XA를 정말로 못 피하는 경우가 있긴 하다. 레거시 EJB 컨테이너나 상용 패키지가 XA를 강제할 때다. 그럴 때는 XA 참여 리소스를 최소한으로 줄이고, `distributed_lock_timeout`을 짧게(예: 10초) 잡아서 락 대기가 오래 끌리지 않게 하는 방어가 최선이다. 이 파라미터는 동적으로 못 바꾸니 재기동 일정까지 잡아야 한다.
 
 ## 트랜잭셔널 아웃박스를 Oracle로 구현하기
 
@@ -147,30 +442,116 @@ XA를 정말로 못 피하는 경우가 있긴 하다. 레거시 EJB 컨테이�
 
 `SKIP LOCKED`는 이미 다른 세션이 잠근 행을 기다리지 않고 건너뛴다. Oracle은 11g부터 지원한다(그전에도 내부적으로 쓰였지만 문서화된 문법은 11g부터다).
 
+문제는 N건만 가져오는 방법이다. PostgreSQL이나 MySQL의 `LIMIT 100 FOR UPDATE SKIP LOCKED`를 떠올리고 옮기면 막힌다.
+
+| 쿼리 | 결과 |
+|---|---|
+| `ORDER BY id FETCH FIRST 100 ROWS ONLY FOR UPDATE SKIP LOCKED` | `ORA-02014`. `FETCH FIRST`는 내부에서 분석 함수를 쓴 뷰로 바뀐다 |
+| `ORDER BY`가 든 인라인 뷰 + `ROWNUM <= 100 FOR UPDATE SKIP LOCKED` | `ORA-02014`. 정렬된 뷰의 행에는 락을 못 건다 |
+| 뷰 없이 `WHERE ... AND ROWNUM <= 100 FOR UPDATE SKIP LOCKED` | 오류는 없다. 100건을 먼저 세고 잠긴 행을 건너뛰어 두 번째 워커가 0건을 받기도 한다 |
+
+세 번째가 고약하다. 워커 하나로 테스트하면 멀쩡하고, 여러 개를 띄워도 처리량이 안 늘 뿐 오류가 없다.
+
+건수 제한은 쿼리에서 빼고 커서에서 필요한 만큼만 fetch한다. 일반 `FOR UPDATE`는 커서를 여는 순간 대상 행을 전부 잠그지만, `SKIP LOCKED`를 붙이면 fetch하는 시점에 가져온 행만 잠근다. 100건만 fetch하면 나머지는 다른 워커 몫으로 남는다.
+
 ```sql
-SELECT id, aggregate_id, event_type, payload
-FROM outbox
-WHERE status = 'PENDING'
-ORDER BY id
-FETCH FIRST 100 ROWS ONLY   -- 12c+ 문법
-FOR UPDATE SKIP LOCKED;
+DECLARE
+  CURSOR c_pending IS
+    SELECT id, aggregate_id, event_type, payload
+    FROM outbox
+    WHERE status = 'PENDING'
+    ORDER BY id
+    FOR UPDATE SKIP LOCKED;
+  TYPE t_rows IS TABLE OF c_pending%ROWTYPE;
+  l_rows t_rows;
+BEGIN
+  OPEN c_pending;
+  FETCH c_pending BULK COLLECT INTO l_rows LIMIT 100;
+  CLOSE c_pending;   -- 커서를 닫아도 락은 커밋까지 유지된다
+
+  -- 여기서 l_rows 를 발행한다
+
+  FORALL i IN 1 .. l_rows.COUNT
+    UPDATE outbox SET status = 'SENT' WHERE id = l_rows(i).id;
+  COMMIT;
+END;
+/
 ```
 
-11g에서는 `FETCH FIRST`가 없으니 `ROWNUM`으로 처리한다. `FOR UPDATE`와 `ROWNUM`을 한 쿼리에 섞으면 순서 문제가 생기므로 인라인 뷰로 감싼다.
+워커가 Java라면 같은 커서를 JDBC로 연다. `setFetchSize`가 `LIMIT` 역할을 한다.
 
-```sql
-SELECT id, aggregate_id, event_type, payload
-FROM (
-  SELECT id, aggregate_id, event_type, payload
-  FROM outbox
-  WHERE status = 'PENDING'
-  ORDER BY id
-)
-WHERE ROWNUM <= 100
-FOR UPDATE SKIP LOCKED;
+```java
+private static final int BATCH_SIZE = 100;
+private static final String SELECT_PENDING = """
+        SELECT id, aggregate_id, event_type, payload
+        FROM outbox
+        WHERE status = 'PENDING'
+        ORDER BY id
+        FOR UPDATE SKIP LOCKED
+        """;
+
+void drainOnce() throws SQLException {
+    try (Connection con = dataSource.getConnection()) {
+        con.setAutoCommit(false);
+        try {
+            List<OutboxRow> batch = new ArrayList<>();
+            try (PreparedStatement ps = con.prepareStatement(SELECT_PENDING)) {
+                ps.setFetchSize(BATCH_SIZE);
+                ps.setMaxRows(BATCH_SIZE);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        batch.add(new OutboxRow(rs.getLong("id"), rs.getString("aggregate_id"),
+                                rs.getString("event_type"), rs.getString("payload")));
+                    }
+                }
+            }
+            for (OutboxRow row : batch) publisher.publish(row);   // 브로커 ack까지 기다린다
+            try (PreparedStatement ps = con.prepareStatement(
+                    "UPDATE outbox SET status = 'SENT' WHERE id = ?")) {
+                for (OutboxRow row : batch) {
+                    ps.setLong(1, row.id());
+                    ps.addBatch();
+                }
+                ps.executeBatch();
+            }
+            con.commit();
+        } catch (SQLException | RuntimeException e) {
+            con.rollback();
+            throw e;
+        }
+    }
+}
 ```
 
-이렇게 하면 워커를 N개 띄워도 각자 다른 행을 집어간다. 워커마다 100건씩 잡아서 발행하고 `status = 'SENT'`로 업데이트한 뒤 커밋한다.
+fetch size를 배치 크기보다 크게 잡으면 애플리케이션이 읽지도 않은 행까지 드라이버가 미리 가져오면서 잠근다. 두 값을 맞춘다. 오토커밋도 꺼야 한다. 켜져 있으면 발행 전에 락이 풀린다. 정렬 비용을 줄이려면 `(status, id)` 인덱스를 둔다.
+
+두 워커가 동시에 돌 때는 이렇게 갈라진다.
+
+```mermaid
+sequenceDiagram
+    participant A as 워커 A
+    participant DB as outbox 테이블
+    participant B as 워커 B
+    participant K as 메시지 브로커
+
+    A->>DB: 커서 열고 100건 fetch
+    DB-->>A: id 1~100 잠금
+    B->>DB: 커서 열고 100건 fetch
+    Note over DB: 1~100은 잠겨 있어 기다리지 않고 건너뜀
+    DB-->>B: id 101~200 잠금
+    par 워커 A 발행
+        A->>K: 1~100 발행
+        K-->>A: ack
+    and 워커 B 발행
+        B->>K: 101~200 발행
+        K-->>B: ack
+    end
+    B->>DB: 101~200 SENT, COMMIT
+    A->>DB: 1~100 SENT, COMMIT
+    Note over A,DB: 발행 후 커밋 전에 죽으면 롤백되어 다시 PENDING으로 보인다
+```
+
+B가 A보다 먼저 끝나기도 하므로 발행 순서는 워커를 늘리는 순간 깨진다. 같은 주문의 이벤트가 두 워커로 나뉘는 것도 막지 못한다. 마지막 메모처럼 발행만 되고 커밋이 안 된 배치는 다시 나가니 컨슈머는 중복을 받아낼 수 있어야 한다.
 
 ### ORA-00060 데드락
 
@@ -180,9 +561,9 @@ FOR UPDATE SKIP LOCKED;
 ORA-00060: deadlock detected while waiting for resource
 ```
 
-원인은 대개 `ORDER BY` 없이 `SKIP LOCKED`를 쓰거나, 워커들이 아웃박스 행뿐 아니라 다른 테이블(예: 처리 로그, 집계 테이블)까지 서로 다른 순서로 잠글 때다. 워커 A는 outbox → log 순으로, 워커 B는 log → outbox 순으로 잠그면 교착이 생긴다.
+`SKIP LOCKED` 조회 자체는 락을 기다리지 않으니 교착의 원인이 아니다. 문제는 대개 워커들이 아웃박스 행뿐 아니라 다른 테이블(예: 처리 로그, 집계 테이블)까지 서로 다른 순서로 잠글 때 생긴다. 워커 A는 outbox → log 순으로, 워커 B는 log → outbox 순으로 잠그면 교착이 생긴다.
 
-대응은 두 가지다. 락 획득 순서를 모든 워커에서 동일하게 통일한다(항상 `id` 오름차순, 항상 같은 테이블 순서). 그리고 아웃박스 워커는 아웃박스 테이블만 건드리게 하고, 부가 작업은 발행 후 별도 트랜잭션으로 분리한다. Oracle은 데드락이 나면 한쪽 트랜잭션의 마지막 문장만 롤백하고 `ORA-00060`을 던지므로, 애플리케이션에서 이 예외를 잡아 트랜잭션 전체를 롤백하고 재시도하게 만들어야 한다. 재시도하지 않으면 그 배치가 통째로 유실된다.
+대응은 두 가지다. 락 획득 순서를 모든 워커에서 동일하게 통일한다(항상 `id` 오름차순, 항상 같은 테이블 순서). 그리고 아웃박스 워커는 아웃박스 테이블만 건드리게 하고, 부가 작업은 발행 후 별도 트랜잭션으로 분리한다. Oracle은 데드락이 나면 한쪽 트랜잭션의 마지막 문장만 롤백하고 `ORA-00060`을 던지므로, 애플리케이션에서 이 예외를 잡아 트랜잭션 전체를 롤백하고 재시도하게 만들어야 한다. 예외를 삼키고 커밋하면 일부만 갱신된 배치가 확정된다.
 
 ### SEQUENCE 캐싱과 순서 보장
 
@@ -214,6 +595,28 @@ Oracle에서 CDC는 GoldenGate나 LogMiner 기반이다. 리두 로그(redo log)
 ## Oracle AQ를 메시지 브로커로 쓰기
 
 Oracle에는 AQ(Advanced Queuing)라는 DB 내장 메시지 큐가 있다. 큐가 DB 테이블로 구현되어 있어서, 메시지 발행이 일반 DML과 같은 트랜잭션에 들어간다. 아웃박스 패턴에서 고민하는 "DB 커밋과 메시지 발행의 원자성" 문제가 AQ에서는 그냥 사라진다. 비즈니스 데이터 INSERT와 큐 enqueue가 같은 트랜잭션이니 둘 다 커밋되거나 둘 다 롤백된다.
+
+아웃박스와 비교하면 트랜잭션 경계 바깥에 무엇이 남는지가 다르다.
+
+```mermaid
+flowchart LR
+    subgraph OB["아웃박스 + Kafka"]
+        direction LR
+        subgraph T1["Oracle 트랜잭션"]
+            O1["orders INSERT"]
+            O2["outbox INSERT"]
+        end
+        O2 --> W["폴링 워커 또는 CDC"] --> K["Kafka"] --> C1["컨슈머"]
+    end
+    subgraph AQ["Oracle AQ"]
+        direction LR
+        subgraph T2["Oracle 트랜잭션"]
+            Q1["orders INSERT"]
+            Q2["order_events_q ENQUEUE"]
+        end
+        Q2 --> C2["컨슈머<br/>Oracle에 직접 접속"]
+    end
+```
 
 ```sql
 -- 큐 테이블과 큐 생성
@@ -268,11 +671,21 @@ END;
 
 MSA로 넘어가면서 Oracle에서 가장 먼저 터지는 게 커넥션이다. 모놀리스일 때는 애플리케이션 인스턴스 몇 개가 커넥션 풀을 나눠 썼는데, MSA는 서비스 15개 × 각 서비스 인스턴스 4개 × 풀 사이즈 20 = 1200 커넥션이 된다. 이게 인스턴스 하나의 Oracle을 그대로 친다.
 
+```mermaid
+flowchart LR
+    S1["order_svc<br/>인스턴스 4 × 풀 20 = 80"] --> P["Oracle processes 상한"]
+    S2["payment_svc<br/>인스턴스 4 × 풀 20 = 80"] --> P
+    S3["나머지 13개 서비스<br/>13 × 80 = 1040"] --> P
+    P -->|"합계 1200, 상한 초과"| E["ORA-00020<br/>전 서비스 신규 접속 실패"]
+```
+
+풀이 서비스마다 따로 있어서 각 팀 눈에는 80개만 보인다. 합계는 DB 쪽에서만 드러난다.
+
 ```
 ORA-00020: maximum number of processes (%s) exceeded
 ```
 
-Oracle은 전용 서버 모드(dedicated server)에서 세션 하나당 서버 프로세스 하나를 띄운다. `processes` 파라미터가 상한이고, `sessions`는 대략 `processes * 1.1 + 5`로 자동 계산된다. 현재 사용량은 이렇게 본다.
+Oracle은 전용 서버 모드(dedicated server)에서 세션 하나당 서버 프로세스 하나를 띄운다. `processes` 파라미터가 상한이고, `sessions`는 11gR2부터 `1.5 * processes + 22`로 자동 계산된다. `processes`가 1000이면 1522다. 예전 자료에 나오는 `1.1 * processes + 5`는 11gR1까지의 식이다. 전용 서버 모드에서는 보통 `processes`가 먼저 바닥나므로 `sessions`에 여유가 있다고 안심하면 안 된다. 현재 사용량은 이렇게 본다.
 
 ```sql
 SELECT resource_name, current_utilization, max_utilization, limit_value
@@ -324,11 +737,13 @@ RAC를 쓰고 노드 장애 시 빠른 페일오버가 필요하면 UCP를 쓰�
 
 ```
 # order_svc의 Flyway 설정. 자기 스키마만 관리한다
-flyway.url=jdbc:oracle:thin:@//host:1521/PAYMENT_PDB
+flyway.url=jdbc:oracle:thin:@//host:1521/ORDER_PDB
 flyway.user=order_svc
 flyway.schemas=order_svc
 flyway.locations=classpath:db/migration/order
 ```
+
+URL의 PDB와 유저가 같은 서비스 것인지 확인한다. 다른 서비스 설정을 복사하다 URL을 안 바꾸는 실수가 잦다. PDB를 나눴다면 그쪽에 `order_svc` 유저가 없어 `ORA-01017`로 바로 드러난다. 같은 이름의 유저를 여러 PDB에 만들어 뒀다면 엉뚱한 DB에 테이블이 생긴다.
 
 Oracle 마이그레이션에서 특히 조심할 건 DDL이 유발하는 락이다.
 
@@ -372,7 +787,21 @@ ALTER TABLE orders DROP UNUSED COLUMNS;
 CREATE INDEX idx_orders_status ON orders(status) ONLINE;
 ```
 
-마이그레이션과 애플리케이션 배포 순서도 중요하다. 컬럼을 추가할 때는 DB 먼저(구버전 코드는 새 컬럼을 몰라도 됨), 컬럼을 제거할 때는 코드 먼저 배포해서 아무도 그 컬럼을 안 쓰게 만든 다음 DB에서 제거한다. 순서를 반대로 하면 배포 중간에 `ORA-00904: invalid identifier`(없는 컬럼 참조)나 `ORA-01400: cannot insert NULL`이 난다.
+마이그레이션과 애플리케이션 배포 순서도 중요하다. 추가와 제거는 방향이 반대다.
+
+```mermaid
+flowchart LR
+    subgraph ADD["컬럼 추가"]
+        direction LR
+        A1["DB: nullable 컬럼 추가"] --> A2["코드: 새 컬럼 쓰기"] --> A3["DB: 백필"] --> A4["DB: NOT NULL 제약"]
+    end
+    subgraph DEL["컬럼 제거"]
+        direction LR
+        D1["코드: 컬럼 참조 제거"] --> D2["구버전 인스턴스 종료 확인"] --> D3["DB: SET UNUSED"] --> D4["DB: DROP UNUSED COLUMNS"]
+    end
+```
+
+컬럼을 추가할 때는 DB 먼저(구버전 코드는 새 컬럼을 몰라도 됨), 컬럼을 제거할 때는 코드 먼저 배포해서 아무도 그 컬럼을 안 쓰게 만든 다음 DB에서 제거한다. 순서를 반대로 하면 배포 중간에 `ORA-00904: invalid identifier`(없는 컬럼 참조)나 `ORA-01400: cannot insert NULL`이 난다.
 
 ## RAC와 Data Guard로 가용성·읽기 분산
 
@@ -396,7 +825,22 @@ srvctl add service -d ORCL -s order_svc_srv -preferred node1 -available node2
 srvctl add service -d ORCL -s payment_svc_srv -preferred node2 -available node1
 ```
 
-order_svc는 `order_svc_srv`로, payment_svc는 `payment_svc_srv`로 접속하게 하면, 평상시엔 서비스별로 노드가 나뉘어 cache fusion 경합이 줄고, 노드 하나가 죽으면 available 노드로 자동 페일오버된다.
+order_svc는 `order_svc_srv`로, payment_svc는 `payment_svc_srv`로 접속하게 하면, 평상시엔 서비스별로 노드가 나뉘어 cache fusion 경합이 줄고, 노드 하나가 죽으면 available 노드로 자동 페일오버된다. 점선이 장애 때만 쓰는 경로다.
+
+```mermaid
+flowchart LR
+    O["order_svc"] --> OS["order_svc_srv"]
+    P["payment_svc"] --> PS["payment_svc_srv"]
+    OS -->|"preferred"| N1["node1"]
+    PS -->|"preferred"| N2["node2"]
+    OS -.->|"available"| N2
+    PS -.->|"available"| N1
+    N1 <-->|"인터커넥트<br/>cache fusion"| N2
+    N1 --> ST[("공유 스토리지")]
+    N2 --> ST
+```
+
+페일오버 뒤에는 한 노드가 두 서비스를 다 받는다. 평소 노드당 사용률이 절반을 넘으면 살아남은 노드까지 `ORA-00020`이나 CPU 포화로 넘어간다.
 
 ### Data Guard로 읽기 분산
 
@@ -410,6 +854,6 @@ MSA에서 읽기가 압도적으로 많은 서비스(조회 전용 API, 리포�
 
 Oracle 위에서 MSA를 한다는 건 대개 "이미 Oracle에 크게 투자한 조직"이라는 뜻이다. 그래서 이론적으로 이상적인 "서비스마다 독립 오픈소스 DB"를 처음부터 하긴 어렵다. 현실적인 선은 이렇다.
 
-물리 분리를 못 하더라도 논리 분리(스키마-per-service)를 코드와 권한으로 강제하고, 크로스 스키마 조인과 DB Link를 금지해서 나중에 뽑아낼 수 있는 상태를 유지한다. 분산 트랜잭션은 XA/2PC 대신 Saga·아웃박스로 가고, 아웃박스는 SKIP LOCKED 폴링으로 시작해서 규모가 커지면 CDC를 검토한다. 커넥션은 서비스 추가마다 총량을 역산해서 `ORA-00020`을 예방하고, RAC를 쓴다면 UCP+FAN으로 페일오버를 챙긴다. 스키마 변경은 DDL 락을 의식해서 파괴적 변경을 단계로 쪼갠다.
+물리 분리를 못 하더라도 논리 분리(스키마-per-service)를 코드와 권한으로 강제하고, 크로스 스키마 조인과 DB Link를 금지해서 나중에 뽑아낼 수 있는 상태를 유지한다. 이미 얽힌 레거시는 Anti-Corruption Layer 뒤로 모은 다음 링크를 끊는다. 분산 트랜잭션은 XA/2PC 대신 Saga·아웃박스로 가고, 아웃박스는 SKIP LOCKED 폴링으로 시작해서 규모가 커지면 CDC를 검토한다. 커넥션은 서비스 추가마다 총량을 역산해서 `ORA-00020`을 예방하고, RAC를 쓴다면 UCP+FAN으로 페일오버를 챙긴다. 스키마 변경은 DDL 락을 의식해서 파괴적 변경을 단계로 쪼갠다.
 
-Oracle이 가진 RAC/Data Guard 같은 가용성 자산은 MSA에서도 그대로 값을 한다. 문제는 그 강력한 기능들(DB Link, XA)이 MSA의 원칙을 어기기 너무 쉽게 만든다는 것이다. 편한 길이 대부분 강결합으로 가는 길이라, 의식적으로 그 유혹을 막는 게 Oracle MSA의 핵심이다.
+Oracle이 가진 RAC/Data Guard 같은 가용성 자산은 MSA에서도 그대로 값을 한다. 문제는 DB Link나 XA 같은 기능이 MSA의 원칙을 어기기 너무 쉽게 만든다는 것이다. 편한 길이 대부분 강결합으로 가는 길이라, 의식적으로 그 유혹을 막는 게 Oracle MSA의 핵심이다.
