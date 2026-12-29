@@ -15,7 +15,7 @@
 (function () {
   "use strict";
 
-  var MERMAID_VERSION = "10.9.3"; // 고정. 올릴 때는 반드시 브라우저에서 확인하고 올린다.
+  var MERMAID_VERSION = "10.9.8"; // 고정. 올릴 때는 반드시 브라우저에서 확인하고 올린다.
   var SRC = "https://cdn.jsdelivr.net/npm/mermaid@" + MERMAID_VERSION + "/dist/mermaid.esm.min.mjs";
 
   var loading = null;

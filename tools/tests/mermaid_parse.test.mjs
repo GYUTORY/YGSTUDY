@@ -18,7 +18,7 @@
       먼저 넣어 보고, 그게 안 걸리면 나머지 검사를 아예 하지 않는다.
 
    실행:
-     npm i jsdom mermaid@10.9.3
+     npm i jsdom mermaid@10.9.8
      node tools/tests/mermaid_parse.test.mjs
 */
 import fs from "fs";
