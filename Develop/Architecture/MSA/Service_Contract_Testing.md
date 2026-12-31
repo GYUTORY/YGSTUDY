@@ -1,14 +1,16 @@
 ---
 title: Service Contract Testing
 tags: [microservices, testing, architecture, api, ci-cd]
-updated: 2026-10-07
+updated: 2026-12-31
 ---
 
 # Service Contract Testing
 
 서비스 A와 서비스 B가 각자 테스트를 전부 통과하고, 각자 배포됐고, 붙인 순간 터지는 경우가 있다. 단위 테스트는 자기 코드만 보고 E2E는 서비스를 다 띄워야 해서 서비스 수가 늘수록 돌리기 어려워진다. 계약 테스트는 그 사이를 맡는다. 소비자가 실제로 보내는 요청과 기대하는 응답을 파일로 떨어뜨리고, provider가 그 파일을 자기 코드에 재생해서 맞는지 본다.
 
-이 문서는 계약 테스트를 도입할지, 어떤 방식으로 할지, 도입하고 나서 어디서 막히고 어디서 조용히 깨지는지를 다룬다. Pact Java 코드(소비자 테스트, `@State`, `@PactBroker`)는 [MSA 테스트](MSA_테스트_전략.md)에 있어서 여기서는 반복하지 않는다. 스키마 변경을 단계로 나눠 배포하는 쪽은 [Expand Migrate Contract](Expand_Migrate_Contract.md)와 [API 버전 관리](API_버전_관리.md)가 다룬다.
+이 문서는 계약 테스트를 도입할지, 어떤 방식으로 할지, 도입하고 나서 어디서 막히고 어디서 조용히 깨지는지를 다룬다.
+
+Pact Java 코드(소비자 테스트, `@State`, `@PactBroker`)는 [MSA 테스트](MSA_테스트_전략.md)에서 다루므로 여기서는 반복하지 않는다. 스키마 변경을 단계로 나눠 배포하는 쪽은 [Expand Migrate Contract](Expand_Migrate_Contract.md)와 [API 버전 관리](API_버전_관리.md)가 다룬다.
 
 ## E2E와 통합 테스트가 못 잡는 어긋남
 
@@ -43,7 +45,11 @@ flowchart TB
 
 맡는 것은 **메시지의 모양**이다. 경로, 메서드, 필수 헤더, 상태코드, 응답 본문의 필드 이름과 타입, null 가능 여부, 값의 형식(날짜 포맷, enum 허용 값)이 여기에 든다. HTTP뿐 아니라 Kafka 같은 메시지 페이로드도 같은 방식으로 다룬다.
 
-맡지 않는 것은 **비즈니스 로직**이다. "재고가 0이면 주문이 거절되는가", "쿠폰 두 개가 겹치면 어떻게 계산하는가"는 provider의 단위 테스트가 가져야 한다. 계약에 이런 걸 넣으면 provider 상태 셋업이 도메인 시나리오 재현으로 번지고, 계약이 provider 구현의 사본이 된다. 상품 가격이 1,500,000이어야 한다는 식의 정확한 값 비교도 같은 실수다. 계약은 `price`가 정수라는 것만 알면 된다.
+맡지 않는 것은 **비즈니스 로직**이다. "재고가 0이면 주문이 거절되는가", "쿠폰 두 개가 겹치면 어떻게 계산하는가"는 provider의 단위 테스트가 가져야 한다.
+
+계약에 이런 걸 넣으면 provider 상태 셋업이 도메인 시나리오 재현으로 번지고, 계약이 provider 구현의 사본이 된다. 상품 가격이 1,500,000이어야 한다는 식의 정확한 값 비교도 같은 실수다.
+
+계약은 `price`가 정수라는 것만 알면 된다.
 
 성능, 동시성, 인증 토큰 만료, 네트워크 타임아웃도 범위 밖이다. 타임아웃과 재시도는 [장애 격리 패턴](장애_격리_패턴.md) 쪽에서 다룬다.
 
@@ -134,7 +140,9 @@ pact-broker record-deployment \
 
 ## 어떤 변경이 잡히는지 직접 돌려본 결과
 
-앞에서 든 네 가지 변경이 실제로 잡히는지 확인했다. 환경은 pact-js 16.5.0, Node 20이고 브로커 없이 로컬 pact 파일로 verification을 돌렸다. 소비자 계약은 `GET /api/products/123`에 `id`(정수), `name`(문자열), `status`(문자열), `price`(정수)를 기대하는 interaction 하나다. provider는 응답만 바꿔 끼운 Express 서버다.
+앞에서 든 네 가지 변경이 실제로 잡히는지 확인했다. 환경은 pact-js 16.5.0, Node 20이고 브로커 없이 로컬 pact 파일로 verification을 돌렸다.
+
+소비자 계약은 `GET /api/products/123`에 `id`(정수), `name`(문자열), `status`(문자열), `price`(정수)를 기대하는 interaction 하나다. provider는 응답만 바꿔 끼운 Express 서버다.
 
 | provider 응답 변경 | 결과 | 메시지 |
 |---|---|---|
@@ -151,7 +159,9 @@ pact-broker record-deployment \
 
 표에서 눈여겨볼 곳은 두 군데다.
 
-첫째, enum 값 추가는 매처를 어떻게 쓰느냐에 따라 통과도 되고 실패도 한다. 소비자 코드가 `status`를 `ON_SALE`과 `SOLD_OUT` 두 값으로 `switch`한다면 계약에 그 사실이 들어가야 한다. 타입 매처로 `status: string('ON_SALE')`만 쓰면 예시 값은 `ON_SALE`로 남지만 검증은 "문자열이면 통과"라서, 새 값이 들어와 소비자가 터지는 상황을 계약 테스트가 못 본다. 아래처럼 허용 값을 정규식으로 좁히면 잡힌다.
+첫째, enum 값 추가는 매처를 어떻게 쓰느냐에 따라 통과도 되고 실패도 한다. 소비자 코드가 `status`를 `ON_SALE`과 `SOLD_OUT` 두 값으로 `switch`한다면 계약에 그 사실이 들어가야 한다.
+
+타입 매처로 `status: string('ON_SALE')`만 쓰면 예시 값은 `ON_SALE`로 남지만 검증은 "문자열이면 통과"라서, 새 값이 들어와 소비자가 터지는 상황을 계약 테스트가 못 본다. 아래처럼 허용 값을 정규식으로 좁히면 잡힌다.
 
 ```javascript
 const { MatchersV3: { integer, string, regex } } = require('@pact-foundation/pact');
@@ -177,7 +187,11 @@ flowchart LR
 
 좁히는 데도 대가가 있다. 소비자가 모르는 값을 방어적으로 처리하고 있다면(default 분기에서 "알 수 없음"으로 표시) 정규식으로 좁힐 이유가 없고, 오히려 provider가 값을 추가할 때마다 소비자 계약을 고치게 만든다. 소비자 코드가 모르는 값에 약한지 강한지를 기준으로 정한다.
 
-둘째, 필드 추가가 통과한다는 점이다. 계약은 소비자가 쓰는 부분집합만 보기 때문에 provider는 필드를 자유롭게 추가할 수 있다. 이게 CDC의 핵심 이점이다. 단 소비자가 `FAIL_ON_UNKNOWN_PROPERTIES`를 켠 Jackson 설정처럼 모르는 필드에 예외를 내는 설정을 쓰고 있다면 계약은 통과하는데 운영에서 터진다. 계약 테스트가 소비자의 실제 클라이언트 클래스로 호출해야 하는 이유가 이것이다(운영 절에서 다시 나온다).
+둘째, 필드 추가가 통과한다는 점이다. 계약은 소비자가 쓰는 부분집합만 보기 때문에 provider는 필드를 자유롭게 추가할 수 있다.
+
+이게 CDC의 핵심 이점이다. 단 소비자가 `FAIL_ON_UNKNOWN_PROPERTIES`를 켠 Jackson 설정처럼 모르는 필드에 예외를 내는 설정을 쓰고 있다면 계약은 통과하는데 운영에서 터진다.
+
+계약 테스트가 소비자의 실제 클라이언트 클래스로 호출해야 하는 이유가 이것이다(운영 절에서 다시 나온다).
 
 정확한 값(`stringValue`처럼 리터럴)으로 쓰면 provider의 테스트 데이터가 바뀔 때마다 실패한다. 이름이 "노트북"에서 "랩탑"으로 바뀌었다고 계약이 깨지는 건 계약의 목적과 맞지 않다. 값을 고정해야 하는 건 `status` 같은 소비자가 분기하는 값, 날짜 포맷처럼 형식 자체가 계약인 경우 정도다.
 
@@ -203,7 +217,11 @@ sequenceDiagram
     S->>A: 테스트 데이터 삭제
 ```
 
-**state 핸들러가 늘어난다.** 소비자가 셋이면 state 이름이 서로 다르게 지어지고, 의미가 같은 state가 소비자별로 중복된다. 소비자마다 "product exists", "상품이 있음", "ProductExists"를 쓰는 식이다. state 이름은 소비자와 provider 사이의 공용 어휘라서 provider 팀이 이름 규칙을 먼저 정해야 한다. 이름에 값을 넣지 않고 파라미터로 넘기는 편이 핸들러 수를 줄인다.
+**state 핸들러가 늘어난다.** 소비자가 셋이면 state 이름이 서로 다르게 지어지고, 의미가 같은 state가 소비자별로 중복된다.
+
+소비자마다 "product exists", "상품이 있음", "ProductExists"를 쓰는 식이다. state 이름은 소비자와 provider 사이의 공용 어휘라서 provider 팀이 이름 규칙을 먼저 정해야 한다.
+
+이름에 값을 넣지 않고 파라미터로 넘기는 편이 핸들러 수를 줄인다.
 
 ```javascript
 // 소비자: 상태 이름은 하나, 값은 파라미터
@@ -218,11 +236,17 @@ stateHandlers: {
 }
 ```
 
-**테스트 DB에 의존한다.** state 핸들러가 repository로 실제 DB에 넣으면 verification이 DB를 필요로 한다. CI에서 Testcontainers로 띄우면 돌지만 verification 한 번에 수십 초가 늘고, 계약이 늘면 선형으로 느려진다. 반대로 서비스 계층을 mock으로 갈아 끼우고 컨트롤러와 직렬화만 검증하면 빠르지만, DB 컬럼과 응답 필드 사이의 매핑 오류(컬럼이 null인데 DTO는 non-null)는 계약 테스트가 못 본다. 우리는 컨트롤러 슬라이스에서 서비스를 mock하는 쪽을 기본으로 두고, 직렬화 단계에서 null이 새는 경우만 별도 통합 테스트로 둔다. 정답은 없고 계약이 보호하려는 범위를 어디까지로 보느냐의 문제다.
+**테스트 DB에 의존한다.** state 핸들러가 repository로 실제 DB에 넣으면 verification이 DB를 필요로 한다. CI에서 Testcontainers로 띄우면 돌지만 verification 한 번에 수십 초가 늘고, 계약이 늘면 선형으로 느려진다.
+
+반대로 서비스 계층을 mock으로 갈아 끼우고 컨트롤러와 직렬화만 검증하면 빠르지만, DB 컬럼과 응답 필드 사이의 매핑 오류(컬럼이 null인데 DTO는 non-null)는 계약 테스트가 못 본다.
+
+우리는 컨트롤러 슬라이스에서 서비스를 mock하는 쪽을 기본으로 두고, 직렬화 단계에서 null이 새는 경우만 별도 통합 테스트로 둔다. 정답은 없고 계약이 보호하려는 범위를 어디까지로 보느냐의 문제다.
 
 **teardown이 없으면 순서에 의존한다.** state 핸들러가 데이터를 만들기만 하고 지우지 않으면 interaction 실행 순서가 바뀔 때 결과가 달라진다. 로컬에서는 통과하고 CI에서만 간헐적으로 실패하는 형태로 나타난다. setup과 teardown을 쌍으로 두거나 매 interaction 전에 DB를 비운다.
 
-**state 이름 오타는 조용히 넘어간다.** 직접 확인한 동작이다. 소비자 계약에 있는 state의 핸들러가 provider에 없으면 verification은 `no state handler found for state` 경고만 찍고 interaction을 그대로 실행한다. 데이터가 없으면 404로 실패해서 눈에 띄지만, 이전 테스트가 남긴 데이터가 우연히 맞으면 핸들러 없이 통과한다. verification 로그에서 이 경고를 CI 실패로 올리는 게 안전하다.
+**state 이름 오타는 조용히 넘어간다.** 직접 확인한 동작이다. 소비자 계약에 있는 state의 핸들러가 provider에 없으면 verification은 `no state handler found for state` 경고만 찍고 interaction을 그대로 실행한다.
+
+데이터가 없으면 404로 실패해서 눈에 띄지만, 이전 테스트가 남긴 데이터가 우연히 맞으면 핸들러 없이 통과한다. verification 로그에서 이 경고를 CI 실패로 올리는 게 안전하다.
 
 ## 소비자가 실제로 쓰는 필드만 계약에 넣는다
 
@@ -238,9 +262,15 @@ CDC를 도입하고 첫 달에 가장 자주 겪는 상황이다. 소비자가 �
 
 해결에 쓰는 도구는 셋이다.
 
-**Pending Pact.** 어떤 계약이 provider의 해당 branch에서 한 번도 성공적으로 검증된 적이 없으면 pending으로 본다. pending 계약의 verification 실패는 결과로 게시되지만 provider 빌드를 실패시키지 않는다. provider가 한 번이라도 통과시키면 그 계약은 pending에서 빠지고, 이후의 실패는 빌드를 깬다. 새 소비자가 계약을 올려도 provider 빌드가 안 막히고, 대신 소비자의 can-i-deploy가 실패해서 소비자가 배포되지 않는다. 의도한 방향이다.
+**Pending Pact.** 어떤 계약이 provider의 해당 branch에서 한 번도 성공적으로 검증된 적이 없으면 pending으로 본다. pending 계약의 verification 실패는 결과로 게시되지만 provider 빌드를 실패시키지 않는다.
 
-**WIP Pact.** 소비자 feature branch에서 막 올린 계약처럼 selector에 안 걸려서 아직 아무도 검증하지 않는 pending 계약을 provider가 미리 보게 한다. `includeWipPactsSince` 날짜 이후에 올라온 pending 계약이 대상이다. provider 개발자가 자기 PR에서 "내가 이걸 구현하면 소비자 계약이 통과하는가"를 확인하는 용도다. `enablePending`을 켜야 같이 동작한다.
+provider가 한 번이라도 통과시키면 그 계약은 pending에서 빠지고, 이후의 실패는 빌드를 깬다.
+
+새 소비자가 계약을 올려도 provider 빌드가 안 막히고, 대신 소비자의 can-i-deploy가 실패해서 소비자가 배포되지 않는다. 의도한 방향이다.
+
+**WIP Pact.** 소비자 feature branch에서 막 올린 계약처럼 selector에 안 걸려서 아직 아무도 검증하지 않는 pending 계약을 provider가 미리 보게 한다. `includeWipPactsSince` 날짜 이후에 올라온 pending 계약이 대상이다.
+
+provider 개발자가 자기 PR에서 "내가 이걸 구현하면 소비자 계약이 통과하는가"를 확인하는 용도다. `enablePending`을 켜야 같이 동작한다.
 
 **branch 기반 selector.** 소비자 계약을 버전이 아니라 branch로 구분해서, provider가 어느 계약을 검증할지 고른다.
 
@@ -330,7 +360,9 @@ flowchart LR
 
 ### provider가 verification을 건너뛰고 배포한다
 
-우회 경로는 다양하다. 급한 hotfix 브랜치가 verification 스텝이 없는 별도 파이프라인을 타고, 테스트에 `@Disabled`가 붙은 채 남고, verification 결과 게시 옵션이 CI에서만 꺼져 있고, 스텝에 `|| true`가 붙어 실패가 삼켜진다. 게시된 결과가 없으면 can-i-deploy는 `no verification result`로 막히니 처음에는 드러나지만, 그 때문에 `--ignore`나 강제 배포 플래그를 쓰기 시작하면 그다음부터 안 보인다.
+우회 경로는 다양하다. 급한 hotfix 브랜치가 verification 스텝이 없는 별도 파이프라인을 타고, 테스트에 `@Disabled`가 붙은 채 남고, verification 결과 게시 옵션이 CI에서만 꺼져 있고, 스텝에 `|| true`가 붙어 실패가 삼켜진다.
+
+게시된 결과가 없으면 can-i-deploy는 `no verification result`로 막히니 처음에는 드러나지만, 그 때문에 `--ignore`나 강제 배포 플래그를 쓰기 시작하면 그다음부터 안 보인다.
 
 잡는 방법은 브로커에 prod 배포 기록이 있는 provider 버전 중 verification 결과가 없는 것을 주기적으로 뽑아 보는 것이다. selector가 오타로 계약을 하나도 못 가져오는데 verification이 "0개 검증, 성공"으로 끝나는 설정도 있어서, 계약을 못 찾았을 때 실패시키는 옵션이 있는 언어에서는 켜 둔다.
 
@@ -342,8 +374,12 @@ flowchart LR
 
 ### 삭제된 소비자의 계약이 provider를 계속 막는다
 
-소비자 서비스를 폐기했는데 브로커에는 그 소비자의 main branch 계약과 prod 배포 기록이 남아 있다. provider의 selector가 계속 그 계약을 가져오고, provider가 필드를 지우려 할 때 이미 존재하지 않는 서비스 때문에 can-i-deploy가 실패한다. 반대로 `record-undeployment` 없이 소비자를 내리면 브로커는 그 버전이 아직 prod에 있다고 본다.
+소비자 서비스를 폐기했는데 브로커에는 그 소비자의 main branch 계약과 prod 배포 기록이 남아 있다. provider의 selector가 계속 그 계약을 가져오고, provider가 필드를 지우려 할 때 이미 존재하지 않는 서비스 때문에 can-i-deploy가 실패한다.
+
+반대로 `record-undeployment` 없이 소비자를 내리면 브로커는 그 버전이 아직 prod에 있다고 본다.
 
 서비스 폐기 절차에 브로커 정리를 넣는다. prod에서 내릴 때 `record-undeployment`를 부르고, 더 쓰지 않는 소비자는 브로커에서 pacticipant 자체를 지운다. 폐기한 소비자의 계약을 provider 팀이 우연히 발견하는 형태로 알게 되는 일이 많으니, 폐기 PR의 완료 조건에 브로커 정리를 포함해야 한다.
 
-이 네 가지는 전부 도구의 결함이 아니라 브로커에 쌓이는 기록이 현실과 어긋나는 문제다. 계약 테스트는 한 번 붙이고 끝나는 게 아니라, 배포·롤백·폐기마다 브로커에 사실을 남기는 일을 파이프라인에 넣었을 때 의미가 생긴다. Pact 개념과 도구 문서는 [docs.pact.io](https://docs.pact.io/)에 있고, OpenAPI Bi-directional 방식은 [PactFlow 문서](https://docs.pactflow.io/docs/bi-directional-contract-testing)에 정리돼 있다.
+이 네 가지는 전부 도구의 결함이 아니라 브로커에 쌓이는 기록이 현실과 어긋나는 문제다. 계약 테스트는 한 번 붙이고 끝나는 게 아니라, 배포·롤백·폐기마다 브로커에 사실을 남기는 일을 파이프라인에 넣었을 때 의미가 생긴다.
+
+Pact 개념과 도구 문서는 [docs.pact.io](https://docs.pact.io/)에 있고, OpenAPI Bi-directional 방식은 [PactFlow 문서](https://docs.pactflow.io/docs/bi-directional-contract-testing)에 정리돼 있다.
