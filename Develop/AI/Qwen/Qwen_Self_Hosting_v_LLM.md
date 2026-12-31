@@ -1,13 +1,15 @@
 ---
 title: Qwen 자체 호스팅 서빙
 tags: [ai, llm, performance, devops]
-updated: 2026-10-01
+updated: 2026-12-31
 volatility: high
 ---
 
 # Qwen 자체 호스팅 서빙
 
-Qwen을 GPU 서버에 올릴 때 사고는 대부분 세 곳에서 난다. 기동하자마자 `max seq len` 에러로 죽거나, 올라가긴 했는데 동시 요청 몇 개만 들어와도 처리량이 무너지거나, 131K 컨텍스트를 켠 뒤로 짧은 질문의 답이 이상해진다. 셋 다 원인이 VRAM 계산과 RoPE 설정에 있어서, 모델을 받기 전에 숫자 몇 개만 뽑아 보면 대부분 미리 알 수 있다. [Qwen 모델 패밀리 개요](Qwen.md)의 vLLM 예제 한 덩어리로는 이 판단을 할 수 없어서, 여기서는 숫자를 어떻게 뽑는지부터 적는다.
+Qwen을 GPU 서버에 올릴 때 사고는 대부분 세 곳에서 난다. 기동하자마자 `max seq len` 에러로 죽거나, 올라가긴 했는데 동시 요청 몇 개만 들어와도 처리량이 무너지거나, 131K 컨텍스트를 켠 뒤로 짧은 질문의 답이 이상해진다.
+
+셋 다 원인은 VRAM 계산과 RoPE 설정이라, 모델을 받기 전에 숫자 몇 개만 뽑아 보면 대부분 미리 알 수 있다. [Qwen 모델 패밀리 개요](Qwen.md)의 vLLM 예제 한 덩어리로는 이 판단을 할 수 없어서, 여기서는 숫자를 어떻게 뽑는지부터 적는다.
 
 ## 확인한 것과 못 한 것
 
@@ -39,7 +41,11 @@ graph LR
     W0 <-->|"레이어마다 all-reduce"| W1
 ```
 
-그림에서 볼 곳은 스케줄러와 블록 관리자다. 스케줄러는 매 스텝마다 running 큐의 요청에 토큰을 하나씩 더 생성시키고, 남는 토큰 예산으로 waiting 큐의 프롬프트를 prefill한다. 요청이 새로 들어오면 블록 관리자에게 KV cache 블록을 달라고 하고, 블록이 모자라면 waiting에 남거나 이미 돌던 요청이 밀려난다(preemption). 서버가 느려졌을 때 GPU 연산이 아니라 이 블록 풀이 먼저 차는 경우가 있다. 게이트웨이에서 입력 토큰 수를 제한하는 이유도 여기에 있다.
+그림에서 볼 곳은 스케줄러와 블록 관리자다. 스케줄러는 매 스텝마다 running 큐의 요청에 토큰을 하나씩 더 생성시키고, 남는 토큰 예산으로 waiting 큐의 프롬프트를 prefill한다.
+
+요청이 새로 들어오면 블록 관리자에게 KV cache 블록을 달라고 하고, 블록이 모자라면 waiting에 남거나 이미 돌던 요청이 밀려난다(preemption).
+
+서버가 느려졌을 때 GPU 연산이 아니라 이 블록 풀이 먼저 차는 경우가 있다. 게이트웨이에서 입력 토큰 수를 제한하는 이유도 여기에 있다.
 
 TP(tensor parallel)를 2 이상으로 주면 각 GPU가 가중치를 나눠 갖고, 레이어마다 all-reduce로 부분 결과를 합친다. 가중치 메모리는 줄지만 GPU 사이 통신이 모든 레이어에 끼어든다. 이 비용은 뒤의 선택 절에서 다시 나온다.
 
@@ -59,7 +65,9 @@ GPU 하나의 메모리는 가중치, KV cache, 나머지(activation, CUDA graph
 | Qwen3.6-35B-A3B | MoE, 256 전문가 중 8 | 71.9GB |
 | Qwen3-235B-A22B | MoE, 128 전문가 중 8 | 470.2GB |
 
-Qwen3.6-27B의 55.6GB는 비전 인코더가 들어간 값이다. config의 `vision_config`(depth 27, hidden 1152, intermediate 4304)로 계산하면 인코더가 0.9GB 안팎이라 텍스트만 쓸 서비스면 `--language-model-only`로 비전 가중치를 안 올리는 편이 낫다. 이 플래그는 vLLM 0.30.0 소스에 있고 Qwen3.6 모델 카드의 vLLM 명령에도 들어 있다.
+Qwen3.6-27B의 55.6GB는 비전 인코더가 들어간 값이다. config의 `vision_config`(depth 27, hidden 1152, intermediate 4304)로 계산하면 인코더가 0.9GB 안팎이라 텍스트만 쓸 서비스면 `--language-model-only`로 비전 가중치를 안 올리는 편이 낫다.
+
+이 플래그는 vLLM 0.30.0 소스에 있고 Qwen3.6 모델 카드의 vLLM 명령에도 들어 있다.
 
 ### KV cache가 토큰 하나에 차지하는 크기
 
@@ -79,7 +87,13 @@ GQA라서 `kv_heads`가 query head 수보다 훨씬 작다. Qwen3-32B는 query h
 | Qwen3.6-27B | 16 / 64 | 4 | 256 | 64KiB |
 | Qwen3.6-35B-A3B | 10 / 40 | 2 | 256 | 20KiB |
 
-Qwen3.6 계열은 표 계산이 다르다. config의 `layer_types`를 세어 보면 `linear_attention` 3개에 `full_attention` 1개가 반복된다. linear attention(Gated DeltaNet) 레이어는 토큰마다 쌓이는 KV가 없고 요청당 고정 크기 상태만 갖는다. 그래서 위 표에서는 full attention 레이어만 센다. 고정 상태 크기는 `layer수 × linear_num_value_heads × key_head_dim × value_head_dim × 4바이트(fp32)`로 추정하면 27B가 요청당 144MiB, 35B-A3B가 60MiB다. 이 상태가 vLLM 안에서 실제로 어떤 단위로 잡히는지는 확인하지 못했고, 위 식은 config 값으로 내가 추정한 것이다. 토큰당 KV가 Qwen3-32B의 4분의 1이라는 점이 핵심이고, 긴 컨텍스트가 필요하면 이 하이브리드 구조가 가장 큰 차이를 만든다.
+Qwen3.6 계열은 표 계산이 다르다. config의 `layer_types`를 세어 보면 `linear_attention` 3개에 `full_attention` 1개가 반복된다.
+
+linear attention(Gated DeltaNet) 레이어는 토큰마다 쌓이는 KV가 없고 요청당 고정 크기 상태만 갖는다. 그래서 위 표에서는 full attention 레이어만 센다.
+
+고정 상태 크기는 `layer수 × linear_num_value_heads × key_head_dim × value_head_dim × 4바이트(fp32)`로 추정하면 27B가 요청당 144MiB, 35B-A3B가 60MiB다. 이 상태가 vLLM 안에서 실제로 어떤 단위로 잡히는지는 확인하지 못했고, 위 식은 config 값으로 내가 추정한 것이다.
+
+토큰당 KV가 Qwen3-32B의 4분의 1이라는 점이 핵심이고, 긴 컨텍스트가 필요하면 이 하이브리드 구조가 가장 큰 차이를 만든다.
 
 ### 예산식
 
@@ -121,7 +135,11 @@ def budget(c, weights_gb, tp, gpu_gb, util=0.92, reserve_gb=3.0):
 | Qwen3-30B-A3B bf16, 80GB x4 TP4 | 15.3GB | 55.3GB | 2,251,180 | 68.7 |
 | Qwen3-235B-A22B FP8, 80GB x8 TP8 | 29.9GB | 40.7GB | 846,181 | 25.8 |
 
-첫 줄이 이 표에서 가장 자주 밟는 함정이다. Qwen3-32B bf16은 가중치 65.5GB가 80GB 카드 한 장에 "들어간다". 그런데 KV에 남는 게 5.1GB라 토큰 19K개밖에 못 담고, 32K 요청 하나(8.6GB)도 못 받는다. 이 상태에서 `--max-model-len 32768`로 기동하면 vLLM이 기동 시점에 이렇게 막는다. 소스(`v1/core/kv_cache_utils.py`)에 있는 메시지다.
+첫 줄이 이 표에서 가장 자주 밟는 함정이다.
+
+Qwen3-32B bf16은 가중치 65.5GB가 80GB 카드 한 장에 "들어간다". 그런데 KV에 남는 게 5.1GB라 토큰 19K개밖에 못 담고, 32K 요청 하나(8.6GB)도 못 받는다.
+
+이 상태에서 `--max-model-len 32768`로 기동하면 vLLM이 기동 시점에 이렇게 막는다. 소스(`v1/core/kv_cache_utils.py`)에 있는 메시지다.
 
 ```text
 ValueError: To serve at least one request with the model's max seq len (32768),
@@ -136,13 +154,19 @@ Try increasing `gpu_memory_utilization` ... or decreasing `max_model_len` ...
 
 ### TP가 kv_heads보다 크면 KV는 복제된다
 
-vLLM은 GPU당 KV head 수를 `max(1, total_kv_heads // tp)`로 계산한다(`config/model.py`). Qwen3-32B는 kv_heads가 8이라 TP 8까지는 head가 GPU마다 나뉘지만, Qwen3-235B-A22B와 Qwen3-30B-A3B는 kv_heads가 4라서 TP 8을 주면 head가 둘씩 복제된다. 가중치는 8장에 나뉘어 줄어드는데 GPU당 KV 크기는 TP 4일 때와 같다. 앞의 표에서 `min(tp, kv_heads)`로 나눈 이유다. Qwen3.6-35B-A3B는 kv_heads가 2라서 TP 2를 넘으면 같은 일이 생긴다.
+vLLM은 GPU당 KV head 수를 `max(1, total_kv_heads // tp)`로 계산한다(`config/model.py`). Qwen3-32B는 kv_heads가 8이라 TP 8까지는 head가 GPU마다 나뉘지만, Qwen3-235B-A22B와 Qwen3-30B-A3B는 kv_heads가 4라서 TP 8을 주면 head가 둘씩 복제된다.
+
+가중치는 8장에 나뉘어 줄어드는데 GPU당 KV 크기는 TP 4일 때와 같다. 앞의 표에서 `min(tp, kv_heads)`로 나눈 이유다.
+
+Qwen3.6-35B-A3B는 kv_heads가 2라서 TP 2를 넘으면 같은 일이 생긴다.
 
 TP 값에는 별도 제약이 하나 더 있다. 소스에 `Total number of attention heads must be divisible by tensor parallel size` 검사가 있어서, Qwen3.6-27B처럼 attention head가 24개인 모델에 TP 5나 7을 줄 수 없다.
 
 ## MoE는 메모리가 total, 연산이 active
 
-A3B는 이름에 3B가 들어 있지만 가중치는 30B다. config로 직접 계산하면 Qwen3-30B-A3B가 total 30.5B에 active 3.0B이고(임베딩 룩업은 제외, lm_head는 포함), 안전텐서 `total_size`를 2바이트로 나눈 값과 일치한다. 235B-A22B는 total 235.1B에 active 21.6B다. 전문가 파라미터가 전체의 95~97%를 차지하기 때문에 active가 그만큼 작다.
+A3B는 이름에 3B가 들어 있지만 가중치는 30B다. config로 직접 계산하면 Qwen3-30B-A3B가 total 30.5B에 active 3.0B이고(임베딩 룩업은 제외, lm_head는 포함), 안전텐서 `total_size`를 2바이트로 나눈 값과 일치한다.
+
+235B-A22B는 total 235.1B에 active 21.6B다. 전문가 파라미터가 전체의 95~97%를 차지하기 때문에 active가 그만큼 작다.
 
 ```mermaid
 graph TB
@@ -155,7 +179,9 @@ graph TB
     end
 ```
 
-그림에서 MoE 쪽 아래 두 번째 노드가 서빙에서 헷갈리는 부분이다. 연산량은 active 기준이라 줄지만 VRAM은 total을 다 잡는다. 그리고 decode는 연산보다 가중치를 HBM에서 읽는 대역폭이 병목인 경우가 많은데, MoE는 한 스텝에 배치 안의 토큰들이 각자 고른 전문가의 합집합을 읽는다. 토큰이 전문가를 균등하게 고른다고 가정하면 한 레이어에서 읽히는 전문가 비율은 `1 - (1 - 8/128)^B`다.
+그림에서 MoE 쪽 아래 두 번째 노드가 서빙에서 헷갈리는 부분이다. 연산량은 active 기준이라 줄지만 VRAM은 total을 다 잡는다.
+
+그리고 decode는 연산보다 가중치를 HBM에서 읽는 대역폭이 병목인 경우가 많은데, MoE는 한 스텝에 배치 안의 토큰들이 각자 고른 전문가의 합집합을 읽는다. 토큰이 전문가를 균등하게 고른다고 가정하면 한 레이어에서 읽히는 전문가 비율은 `1 - (1 - 8/128)^B`다.
 
 | 배치의 토큰 수 B | 128 중 8 (A3B, A22B) | 256 중 8 (Qwen3.6-35B-A3B) |
 |------------------|---------------------|---------------------------|
@@ -165,7 +191,13 @@ graph TB
 | 64 | 98% | 87% |
 | 128 | 100% | 98% |
 
-균등 선택은 가정이고 실제 라우터는 특정 전문가에 쏠린다. 그래서 실제 비율은 이 표보다 낮을 수 있다. 다만 방향은 분명하다. 동시 요청이 적은 서비스에서는 MoE가 읽는 가중치가 dense보다 훨씬 적어 유리하고, 동시 요청이 많아질수록 가중치를 거의 다 읽게 되어 이 이점이 줄어든다. 반면 연산량이 active 기준이라는 점은 배치가 커져도 유지된다. "3B만 쓰니까 24GB 카드에 올라간다"는 판단은 틀렸다. 61GB는 양자화 없이 24GB 카드에 올라가지 않는다.
+균등 선택은 가정이고 실제 라우터는 특정 전문가에 쏠린다. 그래서 실제 비율은 이 표보다 낮을 수 있다.
+
+다만 방향은 분명하다. 동시 요청이 적은 서비스에서는 MoE가 읽는 가중치가 dense보다 훨씬 적어 유리하고, 동시 요청이 많아질수록 가중치를 거의 다 읽게 되어 이 이점이 줄어든다.
+
+반면 연산량이 active 기준이라는 점은 배치가 커져도 유지된다.
+
+"3B만 쓰니까 24GB 카드에 올라간다"는 판단은 틀렸다. 61GB는 양자화 없이 24GB 카드에 올라가지 않는다.
 
 전문가가 많은 MoE를 여러 GPU에 나눌 때 vLLM에는 TP 외에 `--enable-expert-parallel`이 있다(0.30.0 소스에서 확인). TP는 모든 가중치 행렬을 쪼개고, expert parallel은 전문가 단위로 GPU에 배치한다. 어느 쪽이 빠른지는 하드웨어 연결에 달려 있고 이 머신에서 비교하지 못해서 수치는 적지 않는다.
 
@@ -184,7 +216,13 @@ flowchart TD
     F -->|"모자라다"| H["FP8로 줄여 한 노드에 넣는다<br/>안 되면 pipeline parallel로 노드를 건넌다"]
 ```
 
-두 번째 분기가 핵심이다. 한 장에 들어가는 모델은 복제본을 늘리는 쪽이 대체로 낫다. TP는 모든 레이어에서 all-reduce가 두 번씩(어텐션 출력, MLP 출력) 끼어들기 때문에, PCIe로만 연결된 서버에서 TP 4 이상을 주면 통신이 병목이 되기 쉽다. 그래서 위 표의 Qwen3-32B bf16처럼 한 장에 "들어가긴 하지만" KV가 모자란 경우에는 TP 2로 가는 선택이 맞다. 가중치 절반이 GPU마다 빠지면서 KV 여유가 5.1GB에서 37.9GB로 7배 넘게 늘기 때문이다. 같은 모델의 FP8을 한 장에 올리는 선택지도 표에 있다(KV 36.3GB). 이쪽은 GPU 한 장으로 끝나고 복제본을 둘 띄우기 쉽지만, FP8 품질 평가를 통과해야 한다.
+두 번째 분기가 핵심이다. 한 장에 들어가는 모델은 복제본을 늘리는 쪽이 대체로 낫다.
+
+TP는 모든 레이어에서 all-reduce가 두 번씩(어텐션 출력, MLP 출력) 끼어들기 때문에, PCIe로만 연결된 서버에서 TP 4 이상을 주면 통신이 병목이 되기 쉽다.
+
+그래서 위 표의 Qwen3-32B bf16처럼 한 장에 "들어가긴 하지만" KV가 모자란 경우에는 TP 2로 가는 선택이 맞다. 가중치 절반이 GPU마다 빠지면서 KV 여유가 5.1GB에서 37.9GB로 7배 넘게 늘기 때문이다.
+
+같은 모델의 FP8을 한 장에 올리는 선택지도 표에 있다(KV 36.3GB). 이쪽은 GPU 한 장으로 끝나고 복제본을 둘 띄우기 쉽지만, FP8 품질 평가를 통과해야 한다.
 
 235B-A22B는 bf16이 470GB라서 H100 80GB 8장(640GB)에서도 KV 여유가 거의 안 남는다. 공식 FP8(239GB)로 가야 위 표의 40.7GB 여유가 나온다. 한 노드를 넘어가는 pipeline parallel은 노드 사이 네트워크 지연이 요청마다 붙어서 마지막 수단으로 둔다.
 
@@ -192,11 +230,17 @@ flowchart TD
 
 ### 기본 컨텍스트와 확장 방식
 
-Qwen3 계열의 기본 컨텍스트는 32,768이다. config의 `max_position_embeddings`가 40,960인 것은 프롬프트 8,192를 더 얹은 값이고, 모델 카드는 131,072까지는 YaRN으로 검증했다고 적는다. Qwen3.6은 기본이 262,144이고(config `max_position_embeddings: 262144`) 모델 카드 기준 YaRN으로 1,010,000까지 늘릴 수 있다. 그러니 Qwen3.6으로 262K 안에서 쓰는 서비스는 YaRN을 만질 일이 없다. 이 절은 기본 컨텍스트가 32,768인 Qwen3를 131K로 늘리는 경우에 해당한다.
+Qwen3 계열의 기본 컨텍스트는 32,768이다. config의 `max_position_embeddings`가 40,960인 것은 프롬프트 8,192를 더 얹은 값이고, 모델 카드는 131,072까지는 YaRN으로 검증했다고 적는다.
+
+Qwen3.6은 기본이 262,144이고(config `max_position_embeddings: 262144`) 모델 카드 기준 YaRN으로 1,010,000까지 늘릴 수 있다. 그러니 Qwen3.6으로 262K 안에서 쓰는 서비스는 YaRN을 만질 일이 없다.
+
+이 절은 기본 컨텍스트가 32,768인 Qwen3를 131K로 늘리는 경우에 해당한다.
 
 ### vLLM에서 켜는 방법
 
-Qwen3 모델 카드는 vLLM에 `--rope-scaling '{"rope_type":"yarn","factor":4.0,"original_max_position_embeddings":32768}'`를 주라고 적고 있다. 그런데 vLLM 0.30.0 소스의 `engine/arg_utils.py`에는 이 플래그가 없다. 대신 `--hf-overrides`가 있고, Qwen3.6 모델 카드가 이 방식을 쓴다. 같은 방식을 Qwen3(플랫 config)에 맞춰 적으면 이렇다.
+Qwen3 모델 카드는 vLLM에 `--rope-scaling '{"rope_type":"yarn","factor":4.0,"original_max_position_embeddings":32768}'`를 주라고 적고 있다. 그런데 vLLM 0.30.0 소스의 `engine/arg_utils.py`에는 이 플래그가 없다.
+
+대신 `--hf-overrides`가 있고, Qwen3.6 모델 카드가 이 방식을 쓴다. 같은 방식을 Qwen3(플랫 config)에 맞춰 적으면 이렇다.
 
 ```bash
 vllm serve Qwen/Qwen3-32B \
@@ -206,11 +250,19 @@ vllm serve Qwen/Qwen3-32B \
     --hf-overrides '{"rope_parameters": {"rope_type": "yarn", "rope_theta": 1000000, "factor": 4.0, "original_max_position_embeddings": 32768}}'
 ```
 
-이 명령으로 서버를 띄워 보지는 못했다. 확인한 것은 JSON이 transformers 5.18에서 config로 읽히고 `rope_theta`를 넣었을 때 `attention_scaling` 1.1386이 나온다는 것까지다. `rope_theta`를 빼면 transformers는 RoPE 초기화에서 `TypeError`로 죽는다(`unsupported operand type(s) for ** or pow(): 'NoneType'`). `rope_parameters`를 통째로 덮어쓰는 구조라서 원래 config에 있던 `rope_theta` 1,000,000을 같이 적어야 한다. vLLM이 theta가 빠졌을 때 어떻게 하는지는 확인하지 못했으니 빼먹지 않는다. Qwen3.6의 override는 `text_config` 아래에 `rope_parameters`를 넣고 `mrope_section` 같은 값도 모두 다시 적는 형태라서 모델 카드의 명령을 그대로 복사한다.
+이 명령으로 서버를 띄워 보지는 못했다. 확인한 것은 JSON이 transformers 5.18에서 config로 읽히고 `rope_theta`를 넣었을 때 `attention_scaling` 1.1386이 나온다는 것까지다.
+
+`rope_theta`를 빼면 transformers는 RoPE 초기화에서 `TypeError`로 죽는다(`unsupported operand type(s) for ** or pow(): 'NoneType'`). `rope_parameters`를 통째로 덮어쓰는 구조라서 원래 config에 있던 `rope_theta` 1,000,000을 같이 적어야 한다.
+
+vLLM이 theta가 빠졌을 때 어떻게 하는지는 확인하지 못했으니 빼먹지 않는다.
+
+Qwen3.6의 override는 `text_config` 아래에 `rope_parameters`를 넣고 `mrope_section` 같은 값도 모두 다시 적는 형태라서 모델 카드의 명령을 그대로 복사한다.
 
 ### 짧은 컨텍스트가 나빠지는 이유
 
-모델 카드는 vLLM, SGLang, llama.cpp 모두 static YaRN이라 입력 길이와 상관없이 scaling factor가 일정하고 짧은 텍스트 성능에 영향이 있을 수 있다고 경고한다. vLLM 소스의 `yarn_scaling_rope.py`를 읽어 보면 이유가 보인다. cos/sin 캐시를 시작할 때 한 번 만들고, 그 값에 `mscale`을 곱해 둔다. 입력이 100토큰이든 100K든 같은 캐시를 쓴다.
+모델 카드는 vLLM, SGLang, llama.cpp 모두 static YaRN이라 입력 길이와 상관없이 scaling factor가 일정하고 짧은 텍스트 성능에 영향이 있을 수 있다고 경고한다. vLLM 소스의 `yarn_scaling_rope.py`를 읽어 보면 이유가 보인다.
+
+cos/sin 캐시를 시작할 때 한 번 만들고, 그 값에 `mscale`을 곱해 둔다. 입력이 100토큰이든 100K든 같은 캐시를 쓴다.
 
 head_dim 128, theta 1e6, factor 4, 원래 컨텍스트 32768로 소스의 함수를 그대로 옮겨 계산하면 이렇다.
 
@@ -219,7 +271,11 @@ head_dim 128, theta 1e6, factor 4, 원래 컨텍스트 32768로 소스의 함수
 - 사이 16개는 보간 구간이다. 결국 64쌍 중 40쌍의 주파수가 바뀐다.
 - `mscale = 0.1 × ln(4) + 1 = 1.1386`이다. cos/sin 둘 다에 곱해져서 q와 k 양쪽에 걸리므로 어텐션 logit이 `1.1386² ≈ 1.30`배가 된다. transformers의 `attention_scaling`이 같은 1.1386을 낸다.
 
-바뀌는 24개 저주파 쌍은 파장이 32,768토큰보다 길어서(같은 계산으로 확인) 수천 토큰 이내의 짧은 입력에서는 한 바퀴도 못 도는 성분이다. 그래서 이쪽 영향은 작을 것으로 추정한다. 반면 보간 구간 16쌍과 logit 1.3배는 짧은 입력에도 항상 걸린다. 그 효과가 실제 품질에서 얼마나 되는지는 앞에서 말한 대로 측정하지 못했다. 모델 카드의 문장 그대로, 평균 컨텍스트가 32,768 이하면 켜지 말라는 권고를 따르면 된다.
+바뀌는 24개 저주파 쌍은 파장이 32,768토큰보다 길어서(같은 계산으로 확인) 수천 토큰 이내의 짧은 입력에서는 한 바퀴도 못 도는 성분이다. 그래서 이쪽 영향은 작을 것으로 추정한다.
+
+반면 보간 구간 16쌍과 logit 1.3배는 짧은 입력에도 항상 걸린다. 그 효과가 실제 품질에서 얼마나 되는지는 앞에서 말한 대로 측정하지 못했다.
+
+모델 카드의 문장 그대로, 평균 컨텍스트가 32,768 이하면 켜지 말라는 권고를 따르면 된다.
 
 factor는 필요한 길이에 맞춰 줄일 수 있다. 모델 카드는 일반적인 컨텍스트가 65,536이면 factor 2.0이 낫다고 적는다. factor 2.0이면 mscale이 `0.1 × ln(2) + 1 = 1.0693`으로 내려가고 logit 배율은 약 1.14배다.
 
@@ -250,9 +306,19 @@ Qwen이 공식으로 올린 양자화 저장소의 가중치 크기를 `total_si
 
 "확인 못 함"은 `-AWQ`, `-GPTQ-Int4` 이름의 저장소를 요청했을 때 HTTP 401이 돌아온 경우다. 저장소가 없거나 접근이 막힌 것이라서, Qwen3.6은 커뮤니티 4bit 체크포인트를 쓰게 되면 출처와 변환 방식을 따로 확인해야 한다.
 
-FP8은 가중치가 bf16의 절반이다. Hopper와 Ada 세대 GPU는 FP8 연산 하드웨어가 있어서 메모리와 연산 둘 다 이득을 본다. 그 이전 세대(A100 등)에서는 vLLM이 Marlin 커널로 가중치만 FP8로 저장하고 연산은 상위 정밀도로 하는 방식을 쓴다. 이 내용은 `quantization/fp8.py`의 주석(`For GPUs that lack FP8 hardware support, we can leverage the Marlin kernel for fast weight-only FP8 quantization`)에서 확인했다. A100에서 FP8 체크포인트를 받으면 VRAM은 줄지만 연산 이득은 기대하지 않는 게 맞다.
+FP8은 가중치가 bf16의 절반이다. Hopper와 Ada 세대 GPU는 FP8 연산 하드웨어가 있어서 메모리와 연산 둘 다 이득을 본다.
 
-AWQ와 GPTQ는 4bit 가중치 양자화다. 가중치만 줄고 KV cache는 그대로라는 점을 놓치기 쉽다. 앞 표의 Qwen3-32B AWQ를 24GB 카드에 올리면 가중치 19.3GB에 activation 3GB를 더해 22.3GB가 되는데, 24GB × 0.92 = 22.1GB라서 KV에 쓸 메모리가 마이너스다. 가중치가 "들어간다"와 "서비스가 된다"는 다른 문제다. KV를 줄이려면 `--kv-cache-dtype fp8` 같은 별도 옵션이 있고(플래그는 소스에서 확인), 이건 가중치 양자화와 독립이라 품질 영향도 따로 봐야 한다.
+그 이전 세대(A100 등)에서는 vLLM이 Marlin 커널로 가중치만 FP8로 저장하고 연산은 상위 정밀도로 하는 방식을 쓴다.
+
+이 내용은 `quantization/fp8.py`의 주석(`For GPUs that lack FP8 hardware support, we can leverage the Marlin kernel for fast weight-only FP8 quantization`)에서 확인했다.
+
+A100에서 FP8 체크포인트를 받으면 VRAM은 줄지만 연산 이득은 기대하지 않는 게 맞다.
+
+AWQ와 GPTQ는 4bit 가중치 양자화다. 가중치만 줄고 KV cache는 그대로라는 점을 놓치기 쉽다.
+
+앞 표의 Qwen3-32B AWQ를 24GB 카드에 올리면 가중치 19.3GB에 activation 3GB를 더해 22.3GB가 되는데, 24GB × 0.92 = 22.1GB라서 KV에 쓸 메모리가 마이너스다. 가중치가 "들어간다"와 "서비스가 된다"는 다른 문제다.
+
+KV를 줄이려면 `--kv-cache-dtype fp8` 같은 별도 옵션이 있고(플래그는 소스에서 확인), 이건 가중치 양자화와 독립이라 품질 영향도 따로 봐야 한다.
 
 고르는 순서는 이렇다. 한 장에 넣는 게 목적이면 4bit, 처리량과 품질을 같이 챙기고 Hopper 이상이면 FP8이다. 어느 쪽이든 코드 생성, JSON 출력, 도구 호출처럼 형식이 깨지면 바로 에러가 나는 워크로드는 자기 평가셋으로 bf16과 비교해 본 뒤에 올린다. 양자화로 인한 품질 저하 정도는 모델과 작업마다 달라서 일반화한 수치를 적지 않는다.
 
@@ -270,9 +336,15 @@ AWQ와 GPTQ는 4bit 가중치 양자화다. 가중치만 줄고 KV cache는 그�
 | prefix 캐시 | `enable_prefix_caching` 기본 true | radix cache, `--disable-radix-cache`로 끔 |
 | 동시 시퀀스 상한 | `--max-num-seqs` 기본 128 | `--max-running-requests` |
 
-메모리 비율 옵션은 의미가 다르다. vLLM의 `gpu-memory-utilization`은 이 프로세스가 쓸 GPU 메모리의 총량이다. SGLang의 `mem-fraction-static`은 가중치와 KV 풀에 정적으로 할당하는 비율이고 나머지를 activation에 남기는 값으로 알고 있는데, 소스로 검증하지는 않았다(옵션 이름이 `schedule.py` 필드에 있는 것까지만 봤다). 같은 0.9를 두 엔진에 넣어도 같은 값이 아닐 수 있다. Qwen3.6 모델 카드의 SGLang 명령은 `--mem-fraction-static 0.8`을 주고 vLLM 명령은 이 종류의 플래그를 주지 않는다.
+메모리 비율 옵션은 의미가 다르다. vLLM의 `gpu-memory-utilization`은 이 프로세스가 쓸 GPU 메모리의 총량이다.
 
-Qwen3.6 하이브리드 모델이 두 엔진에서 모두 도는지는 버전에 달려 있다. vLLM 0.30.0의 모델 레지스트리에는 `Qwen3_5ForCausalLM`, `Qwen3_5MoeForCausalLM`, `Qwen3_5ForConditionalGeneration`이 있고, Qwen3.6 모델 카드에 SGLang 명령과 vLLM 명령이 모두 있다. SGLang 쪽 모델 구현은 이 머신에서 확인하지 못했다. 엔진 버전을 올릴 때마다 모델 카드가 요구하는 버전을 같이 봐야 한다.
+SGLang의 `mem-fraction-static`은 가중치와 KV 풀에 정적으로 할당하는 비율이고 나머지를 activation에 남기는 값으로 알고 있는데, 소스로 검증하지는 않았다(옵션 이름이 `schedule.py` 필드에 있는 것까지만 봤다). 같은 0.9를 두 엔진에 넣어도 같은 값이 아닐 수 있다.
+
+Qwen3.6 모델 카드의 SGLang 명령은 `--mem-fraction-static 0.8`을 주고 vLLM 명령은 이 종류의 플래그를 주지 않는다.
+
+Qwen3.6 하이브리드 모델이 두 엔진에서 모두 도는지는 버전에 달려 있다. vLLM 0.30.0의 모델 레지스트리에는 `Qwen3_5ForCausalLM`, `Qwen3_5MoeForCausalLM`, `Qwen3_5ForConditionalGeneration`이 있고, Qwen3.6 모델 카드에 SGLang 명령과 vLLM 명령이 모두 있다.
+
+SGLang 쪽 모델 구현은 이 머신에서 확인하지 못했다. 엔진 버전을 올릴 때마다 모델 카드가 요구하는 버전을 같이 봐야 한다.
 
 ## reasoning parser와 think 블록
 
@@ -291,9 +363,17 @@ sequenceDiagram
 
 이 설정에서 부딪히는 문제는 네 가지다.
 
-첫째, 플래그 이름이 버전마다 다르다. [Qwen 모델 패밀리 개요](Qwen.md) 4.3절의 예제에는 `--enable-reasoning`이 있는데, vLLM 0.30.0 소스 전체에서 이 이름은 검색되지 않는다. `--reasoning-parser qwen3`만 주면 된다. 같은 예제의 `Qwen/Qwen3.6-27B-Instruct`도 저장소가 없다(`config.json` 요청이 401). 실제 저장소 이름은 `Qwen/Qwen3.6-27B`다.
+첫째, 플래그 이름이 버전마다 다르다.
 
-둘째, 응답 필드 이름이 바뀌었다. 0.30.0의 `ChatMessage`는 필드가 `reasoning`이고, 요청 쪽에서 오는 옛 이름 `reasoning_content`는 `reasoning`으로 바꿔 받는다(`chat_completion/protocol.py`). 이전 버전은 응답에 `reasoning_content`를 썼다. 엔진을 올리면 클라이언트 코드가 조용히 `None`을 읽을 수 있으니 두 이름을 모두 읽도록 한다. [Qwen 도구 호출과 Agent](Qwen_Tool_Calling_Agent.md)는 `reasoning_content`를 쓰고 있어서, 0.30.0 이후 버전에 붙이면 이 차이를 만난다.
+[Qwen 모델 패밀리 개요](Qwen.md) 4.3절의 예제에는 `--enable-reasoning`이 있는데, vLLM 0.30.0 소스 전체에서 이 이름은 검색되지 않는다. `--reasoning-parser qwen3`만 주면 된다.
+
+같은 예제의 `Qwen/Qwen3.6-27B-Instruct`도 저장소가 없다(`config.json` 요청이 401). 실제 저장소 이름은 `Qwen/Qwen3.6-27B`다.
+
+둘째, 응답 필드 이름이 바뀌었다. 0.30.0의 `ChatMessage`는 필드가 `reasoning`이고, 요청 쪽에서 오는 옛 이름 `reasoning_content`는 `reasoning`으로 바꿔 받는다(`chat_completion/protocol.py`).
+
+이전 버전은 응답에 `reasoning_content`를 썼다. 엔진을 올리면 클라이언트 코드가 조용히 `None`을 읽을 수 있으니 두 이름을 모두 읽도록 한다.
+
+[Qwen 도구 호출과 Agent](Qwen_Tool_Calling_Agent.md)는 `reasoning_content`를 쓰고 있어서, 0.30.0 이후 버전에 붙이면 이 차이를 만난다.
 
 ```python
 msg = resp.choices[0].message
@@ -331,15 +411,31 @@ flowchart TD
 
 ### 기동 중에 죽는 경우
 
-첫 번째 분기의 `max seq len` 에러는 앞의 예산식 절에서 다뤘다. 두 번째 분기는 프로파일링 때 CUDA OOM이 나는 경우다. 같은 GPU에 다른 프로세스가 이미 메모리를 쓰고 있으면 0.92 × 전체 메모리를 요청량대로 잡지 못해 기동에 실패할 수 있다. 다른 컨테이너와 GPU를 나눠 쓰는 환경에서 나는 경우다. `nvidia-smi`로 이미 점유된 양을 확인하고 비율을 그만큼 낮춘다. Qwen3.6처럼 비전 인코더가 붙은 모델은 텍스트만 쓰더라도 비전 가중치 0.9GB가 같이 올라간다. 텍스트 전용이면 `--language-model-only`로 뺀다.
+첫 번째 분기의 `max seq len` 에러는 앞의 예산식 절에서 다뤘다. 두 번째 분기는 프로파일링 때 CUDA OOM이 나는 경우다.
+
+같은 GPU에 다른 프로세스가 이미 메모리를 쓰고 있으면 0.92 × 전체 메모리를 요청량대로 잡지 못해 기동에 실패할 수 있다. 다른 컨테이너와 GPU를 나눠 쓰는 환경에서 나는 경우다.
+
+`nvidia-smi`로 이미 점유된 양을 확인하고 비율을 그만큼 낮춘다.
+
+Qwen3.6처럼 비전 인코더가 붙은 모델은 텍스트만 쓰더라도 비전 가중치 0.9GB가 같이 올라간다. 텍스트 전용이면 `--language-model-only`로 뺀다.
 
 ### 운영 중에 느려지는 경우
 
-KV 사용률이 100% 근처이고 waiting이 쌓이면 블록 풀이 모자란 것이다. 요청이 새로 들어와도 블록을 못 받아서 대기하고, 이미 도는 요청이 밀려나면 나중에 그 구간을 다시 계산해야 해서 같은 일을 두 번 하게 된다. thinking이 켜진 서비스는 출력 길이가 길어서 요청 하나가 블록을 점유하는 시간이 길다. 입력 4K에 사고 토큰 12K가 붙으면 요청 하나가 16K를 차지하고 그 시간이 길다.
+KV 사용률이 100% 근처이고 waiting이 쌓이면 블록 풀이 모자란 것이다. 요청이 새로 들어와도 블록을 못 받아서 대기하고, 이미 도는 요청이 밀려나면 나중에 그 구간을 다시 계산해야 해서 같은 일을 두 번 하게 된다.
 
-대응은 비용이 낮은 순서로 해 본다. 먼저 `max_tokens`와 `--max-model-len`을 서비스 실제 분포에 맞춰 줄인다. 다음은 `--max-num-seqs`(기본 128)를 낮춰 한꺼번에 받는 요청 수를 KV 풀 크기에 맞춘다. 이 값이 KV 풀이 감당하는 동시 요청 수를 넘으면 밀려나는 요청이 잦아진다. 그래도 모자라면 KV를 fp8로 낮추거나, TP를 늘려 GPU당 KV를 확보하거나, 복제본을 늘린다.
+thinking이 켜진 서비스는 출력 길이가 길어서 요청 하나가 블록을 점유하는 시간이 길다. 입력 4K에 사고 토큰 12K가 붙으면 요청 하나가 16K를 차지하고 그 시간이 길다.
 
-KV 여유가 있는데 느리면 prefill이 문제인 경우가 많다. `--max-num-batched-tokens`의 기본값은 2048이고 chunked prefill이 기본으로 켜져 있다(`config/scheduler.py`). 긴 프롬프트는 이 크기로 잘려 스텝마다 들어가기 때문에, 이 값이 크면 긴 프롬프트가 decode 중인 요청들의 토큰 간격을 늘린다. 시스템 프롬프트가 길고 모든 요청에서 같다면 prefix 캐시(vLLM은 기본 켜짐)가 효과를 낸다. 시스템 프롬프트 앞부분에 요청마다 바뀌는 값(타임스탬프 같은 것)을 넣으면 캐시가 매번 깨진다.
+대응은 비용이 낮은 순서로 해 본다. 먼저 `max_tokens`와 `--max-model-len`을 서비스 실제 분포에 맞춰 줄인다.
+
+다음은 `--max-num-seqs`(기본 128)를 낮춰 한꺼번에 받는 요청 수를 KV 풀 크기에 맞춘다. 이 값이 KV 풀이 감당하는 동시 요청 수를 넘으면 밀려나는 요청이 잦아진다.
+
+그래도 모자라면 KV를 fp8로 낮추거나, TP를 늘려 GPU당 KV를 확보하거나, 복제본을 늘린다.
+
+KV 여유가 있는데 느리면 prefill이 문제인 경우가 많다. `--max-num-batched-tokens`의 기본값은 2048이고 chunked prefill이 기본으로 켜져 있다(`config/scheduler.py`).
+
+긴 프롬프트는 이 크기로 잘려 스텝마다 들어가기 때문에, 이 값이 크면 긴 프롬프트가 decode 중인 요청들의 토큰 간격을 늘린다.
+
+시스템 프롬프트가 길고 모든 요청에서 같다면 prefix 캐시(vLLM은 기본 켜짐)가 효과를 낸다. 시스템 프롬프트 앞부분에 요청마다 바뀌는 값(타임스탬프 같은 것)을 넣으면 캐시가 매번 깨진다.
 
 ### 증상별로 자주 걸리는 것
 
