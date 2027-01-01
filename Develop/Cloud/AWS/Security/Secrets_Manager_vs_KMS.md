@@ -1,7 +1,7 @@
 ---
 title: Secrets Manager vs KMS — 뭘 써야 하나
 tags: [aws, security, encryption, cloud]
-updated: 2026-05-15
+updated: 2027-01-01
 ---
 
 # Secrets Manager vs KMS — 뭘 써야 하나
@@ -35,6 +35,8 @@ Parameter Store는 Secrets Manager보다 범용적이다. 암호화가 필요 �
 ---
 
 ## 세 서비스의 관계
+
+아래 도식은 애플리케이션이 값을 조회하는 경로와, 그 뒤에서 KMS로 암호화 요청이 가는 경로를 보여준다. 애플리케이션의 화살표가 KMS로 바로 가지 않는 점을 보면 된다.
 
 ```mermaid
 graph TB
@@ -88,7 +90,7 @@ KMS API로 직접 암호화할 수 있는 데이터 크기는 **4KB**다. DB에 
 
 ### 동작 흐름
 
-**암호화 과정:**
+암호화할 때는 KMS가 데이터 키를 평문과 암호문 두 벌로 내려준다. 평문 키는 암호화에 쓰고 바로 지우며, 저장소에는 암호화된 키만 남는다.
 
 ```mermaid
 sequenceDiagram
@@ -105,7 +107,7 @@ sequenceDiagram
     Note over App: 평문 데이터 키를<br/>메모리에서 즉시 삭제
 ```
 
-**복호화 과정:**
+복호화는 저장소에서 암호화된 데이터 키를 함께 꺼내는 데서 시작한다. KMS에는 이 키만 보내고, 데이터 복호화는 애플리케이션이 한다.
 
 ```mermaid
 sequenceDiagram
@@ -160,13 +162,15 @@ sequenceDiagram
 
 DB 비밀번호 1개를 관리하는 경우를 생각해보자.
 
-**Secrets Manager 사용 시:**
+Secrets Manager에 넣으면 보관, 조회, 내부 KMS 호출 비용이 각각 붙는다.
+
 - 시크릿 1개 보관: $0.40/월
 - 하루 1,000번 조회 × 30일 = 30,000건: $0.15/월
 - 내부 KMS 호출 30,000건: $0.09/월 (20,000건 무료 차감 후)
 - **합계: 약 $0.64/월**
 
-**Parameter Store SecureString 사용 시:**
+Parameter Store SecureString에 넣으면 내부 KMS 호출 비용만 남는다.
+
 - Standard 파라미터 보관: 무료
 - API 호출: 무료 (Standard 기준)
 - 내부 KMS 호출 30,000건: $0.03/월 (무료 제공량 차감 후)
@@ -197,7 +201,9 @@ KMS는 RPS가 높아 보이지만 키 1개당 한도다. 같은 CMK를 모든 �
 
 Secrets Manager 10,000 RPS는 계정·리전 합산이다. 시크릿이 100개라고 시크릿당 10,000 RPS가 아니다. 멀티 테넌트 SaaS에서 테넌트별 시크릿을 다 Secrets Manager에 넣으면, 트래픽이 집중될 때 전체가 막힌다. 그래서 캐싱이 필수다.
 
-Parameter Store Standard 40 TPS는 정말 낮은 수치다. ECS Task가 30대 떠 있고 각 Task가 시작할 때 파라미터 5개를 읽으면 150번 호출이 거의 동시에 몰린다. Auto Scaling이 한꺼번에 Task를 띄울 때 `ThrottlingException`이 잦으면 의심해볼 부분이다. Advanced로 올리거나, ECS의 `secrets` 블록을 통해 Task 시작 시 한 번만 주입하고 런타임에는 환경변수로 쓰는 패턴이 안전하다.
+Parameter Store Standard 40 TPS는 정말 낮은 수치다. ECS Task가 30대 떠 있고 각 Task가 시작할 때 파라미터 5개를 읽으면 150번 호출이 거의 동시에 몰린다.
+
+Auto Scaling이 한꺼번에 Task를 띄울 때 `ThrottlingException`이 잦으면 의심해볼 부분이다. Advanced로 올리거나, ECS의 `secrets` 블록으로 Task 시작 시 한 번만 주입하고 런타임에는 환경변수로 쓰는 패턴이 안전하다.
 
 ### 쓰로틀링 발생 시 패턴
 
@@ -241,7 +247,9 @@ TTL을 어떻게 잡느냐가 실무에서 가장 헷갈리는 부분이다.
 | 7일 | 15~30분 | 로테이션 빈도가 잦으면 TTL을 줄여 갱신 지연을 짧게 |
 | 24시간 (긴급 회수형) | 5분 이하 | 긴급 회수 시나리오면 TTL이 곧 노출 윈도우 |
 
-Secrets Manager 로테이션은 `AWSCURRENT`와 `AWSPREVIOUS` 두 레이블을 유지한다. 로테이션 직후에도 `AWSPREVIOUS`(직전 비밀번호)가 잠시 유효하기 때문에 캐시 만료를 기다리는 동안 인증 실패가 거의 발생하지 않는다. 단, RDS 로테이션 템플릿이 single-user 모드인지 multi-user 모드인지에 따라 다르다. multi-user 모드는 두 계정을 번갈아 쓰기 때문에 캐시 TTL이 길어도 안전하지만, single-user 모드는 짧은 윈도우 동안 인증 실패가 나올 수 있다.
+Secrets Manager 로테이션은 `AWSCURRENT`와 `AWSPREVIOUS` 두 레이블을 유지한다. 로테이션 직후에도 `AWSPREVIOUS`(직전 비밀번호)가 잠시 유효하기 때문에 캐시 만료를 기다리는 동안 인증 실패가 거의 발생하지 않는다.
+
+단, RDS 로테이션 템플릿이 single-user 모드인지 multi-user 모드인지에 따라 다르다. multi-user 모드는 두 계정을 번갈아 쓰기 때문에 캐시 TTL이 길어도 안전하지만, single-user 모드는 짧은 윈도우 동안 인증 실패가 나올 수 있다.
 
 ### Java Caching Client 차이점
 
@@ -310,6 +318,8 @@ def handler(event, context):
 
 ### 단계별 절차
 
+아래 도식은 값 복제부터 기존 파라미터 삭제까지 7단계의 순서를 보여준다. 로테이션 활성화(6단계)가 Parameter Store 호출 0건 확인(5단계) 뒤에 온다는 점을 눈여겨본다.
+
 ```mermaid
 flowchart LR
     A["1. 동일 값을<br/>Secrets Manager에 복제"]
@@ -357,7 +367,7 @@ def get_secret(name: str) -> str:
         return resp['Parameter']['Value']
 ```
 
-환경변수 한 줄로 백엔드를 전환할 수 있게 만든다. 카나리 배포를 통해 일부 인스턴스만 새 백엔드로 보내면서 검증한다.
+환경변수 한 줄로 백엔드를 전환할 수 있게 만든다. 카나리 배포로 일부 인스턴스만 새 백엔드로 보내면서 검증한다.
 
 **3단계 — 병행 운영.** 신규 배포는 Secrets Manager를 보게 하되, 기존 Parameter Store 값도 그대로 둔다. 롤백이 필요할 때 환경변수만 바꾸면 된다.
 
@@ -610,6 +620,8 @@ KMS 암호화 없이 그냥 환경변수에 비밀번호를 넣는 경우. Lambd
 ## 조합 패턴 예시
 
 ### 패턴 1: RDS + Secrets Manager + KMS
+
+아래 도식은 DB 접속 정보와 RDS 저장 데이터가 각각 어느 CMK로 암호화되는지 보여준다. 두 암호화 화살표가 서로 다른 CMK로 향한다.
 
 ```mermaid
 graph LR
