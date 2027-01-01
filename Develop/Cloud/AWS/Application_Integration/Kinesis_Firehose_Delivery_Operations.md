@@ -1,12 +1,20 @@
 ---
 title: Firehose 전달 운영 (버퍼, Parquet 변환, 동적 파티셔닝, 대상별 재시도)
 tags: [aws, messaging, event-driven, cloud, performance]
-updated: 2026-10-22
+updated: 2027-01-01
 ---
 
 # Firehose 전달 운영
 
-Firehose는 만들 때는 쉽고 운영하면서 문제가 나온다. 콘솔에서 S3 대상을 고르고 기본값으로 만들면 데이터는 들어가지만, 며칠 뒤 Athena 쿼리가 느려져서 열어 보면 S3에 수 KB짜리 파일이 수만 개 쌓여 있다. 변환 Lambda를 붙인 날에는 레코드가 전부 실패 폴더로 간다. 동적 파티셔닝을 켜고 나서는 파티션 한도에 걸리고, 이미 만든 스트림에는 켤 수도 없다는 걸 알게 된다. 이 문서는 S3·Redshift·OpenSearch·HTTP 대상으로 전달하는 단계에서 설정이 어떻게 맞물리는지, 어디서 조용히 틀어지는지를 다룬다. 서비스 전체 구조는 [Amazon Kinesis](Kinesis.md), 샤드 용량은 [Kinesis Data Streams 샤드 용량 설계와 리샤딩 운영](Kinesis_Data_Streams_Capacity_And_Resharding.md), Lambda·KCL 소비자는 [Kinesis Consumer 구현과 장애 대응](Kinesis_Consumer_KCL_And_Lambda.md)에 있다.
+Firehose는 만들 때는 쉽고 운영하면서 문제가 나온다. 콘솔에서 S3 대상을 고르고 기본값으로 만들면 데이터는 들어가지만, 며칠 뒤 Athena 쿼리가 느려져서 열어 보면 S3에 수 KB짜리 파일이 수만 개 쌓여 있다.
+
+변환 Lambda를 붙인 날에는 레코드가 전부 실패 폴더로 간다. 동적 파티셔닝을 켜고 나서는 파티션 한도에 걸리고, 이미 만든 스트림에는 켤 수도 없다는 걸 알게 된다.
+
+이 문서는 S3·Redshift·OpenSearch·HTTP 대상으로 전달하는 단계에서 설정이 어떻게 맞물리는지, 어디서 조용히 틀어지는지를 다룬다.
+
+서비스 전체 구조는 [Amazon Kinesis](Kinesis.md), 샤드 용량은 [Kinesis Data Streams 샤드 용량 설계와 리샤딩 운영](Kinesis_Data_Streams_Capacity_And_Resharding.md)에 있다.
+
+Lambda·KCL 소비자는 [Kinesis Consumer 구현과 장애 대응](Kinesis_Consumer_KCL_And_Lambda.md)에 있다.
 
 이 문서에서 직접 확인한 것과 확인하지 못한 것을 나눠 둔다.
 
@@ -29,9 +37,17 @@ flowchart LR
     F -->|"JSON 파싱 실패, 스키마 불일치"| E2["S3 errors/format-conversion-failed/"]
 ```
 
-처리 버퍼는 Lambda를 호출하기 전에 레코드를 모으는 버퍼이고, 대상 버퍼는 S3에 쓰기 전에 모으는 버퍼다. 두 버퍼의 설정은 서로 다른 항목이다. 처리 버퍼는 Lambda 프로세서의 `BufferSizeInMBs`, `BufferIntervalInSeconds` 파라미터로, 대상 버퍼는 `BufferingHints`로 정한다. 지연은 둘이 더해질 수 있다고 보고 계산한다. 변환 Lambda도 Parquet 변환도 쓰지 않으면 `Producer → 대상 버퍼 → S3` 한 단계만 남는다.
+처리 버퍼는 Lambda를 호출하기 전에 레코드를 모으는 버퍼이고, 대상 버퍼는 S3에 쓰기 전에 모으는 버퍼다. 두 버퍼의 설정은 서로 다른 항목이다.
 
-`errors/` 아래 폴더 이름은 `ErrorOutputPrefix`에 `!{firehose:error-output-type}`를 넣으면 실패 종류별로 자동으로 갈린다. 이름을 외울 필요가 없고, 이 값을 넣지 않으면 서로 다른 실패가 한 폴더에 섞여 원인 분류에 시간이 든다. 폴더 이름으로 `processing-failed`, `format-conversion-failed`, `http-endpoint-failed`, `splunk-failed`를 알고 있고(문서 기준), OpenSearch는 모델 설명에 `AmazonOpenSearchService-failed/`가 키 프리픽스 뒤에 붙는다고 적혀 있다. 첫 배포 뒤에 일부러 실패를 한 번 만들어서 실제 폴더 이름을 눈으로 본다.
+처리 버퍼는 Lambda 프로세서의 `BufferSizeInMBs`, `BufferIntervalInSeconds` 파라미터로, 대상 버퍼는 `BufferingHints`로 정한다. 지연은 둘이 더해질 수 있다고 보고 계산한다.
+
+변환 Lambda도 Parquet 변환도 쓰지 않으면 `Producer → 대상 버퍼 → S3` 한 단계만 남는다.
+
+`errors/` 아래 폴더 이름은 `ErrorOutputPrefix`에 `!{firehose:error-output-type}`를 넣으면 실패 종류별로 자동으로 갈린다. 이름을 외울 필요가 없고, 이 값을 넣지 않으면 서로 다른 실패가 한 폴더에 섞여 원인 분류에 시간이 든다.
+
+폴더 이름으로 `processing-failed`, `format-conversion-failed`, `http-endpoint-failed`, `splunk-failed`를 알고 있고(문서 기준), OpenSearch는 모델 설명에 `AmazonOpenSearchService-failed/`가 키 프리픽스 뒤에 붙는다고 적혀 있다.
+
+첫 배포 뒤에 일부러 실패를 한 번 만들어서 실제 폴더 이름을 눈으로 본다.
 
 ## 버퍼 힌트와 작은 파일
 
@@ -52,6 +68,8 @@ flowchart LR
 동적 파티셔닝을 쓰면 크기를 64MiB 이상으로 잡아야 한다(문서 기준). 파티션마다 버퍼가 따로 생기기 때문에 파티션당 파일이 너무 작아지지 않게 하려는 제약이다.
 
 ### 먼저 닿는 쪽이 전달을 일으킨다
+
+아래 도식은 힌트를 128MiB / 900초로 둔 스트림에서 트래픽이 많을 때와 적을 때 어느 조건이 먼저 닿는지를 보여준다. `alt`와 `else` 칸에서 S3로 나가는 파일 크기를 비교해서 본다.
 
 ```mermaid
 sequenceDiagram
@@ -84,7 +102,11 @@ sequenceDiagram
 | 64MiB / 300초 | 50KB/s | 400 | 시간 | 115,200 | 약 37KB |
 | 128MiB / 900초 | 50KB/s | 400 | 시간 | 38,400 | 약 110KB |
 
-마지막 두 행이 문제다. 하루 4.1GB밖에 안 되는 데이터가 파티션 400개로 쪼개지면 파일이 수만 개가 된다. 시간 조건이 전달을 일으키는 구간에서는 파티션 수에 비례해서 파일이 늘어나기 때문이다. 유입량을 400배로 올린 같은 설정(5000KB/s)에서도 파일 수는 38,400개 그대로이고 크기만 약 11MiB로 커진다. 파일 수는 유입량이 아니라 `파티션 수 × (86400 / 시간 조건)`으로 정해진다는 뜻이다.
+마지막 두 행이 문제다.
+
+하루 4.1GB밖에 안 되는 데이터가 파티션 400개로 쪼개지면 파일이 수만 개가 된다. 시간 조건이 전달을 일으키는 구간에서는 파티션 수에 비례해서 파일이 늘어나기 때문이다.
+
+유입량을 400배로 올린 같은 설정(5000KB/s)에서도 파일 수는 38,400개 그대로이고 크기만 약 11MiB로 커진다. 파일 수는 유입량이 아니라 `파티션 수 × (86400 / 시간 조건)`으로 정해진다는 뜻이다.
 
 Athena와 Parquet 리더는 파일마다 열고, footer를 읽고, S3에 GET을 한 번씩 보낸다. 파일이 작을수록 읽는 데이터 양보다 호출 횟수가 비용과 시간을 좌우한다. 그래서 파티션 키를 설계할 때 "이 키 조합이 몇 개나 되는지"를 먼저 센다.
 
@@ -105,7 +127,9 @@ Parquet 직렬화기의 `BlockSizeBytes` 기본값은 256MiB, 최솟값은 64MiB
 
 ### 변환 실패 레코드
 
-변환에 실패한 레코드는 S3의 `ErrorOutputPrefix` 경로로 간다. 앞의 구성처럼 `errors/!{firehose:error-output-type}/dt=!{timestamp:yyyy-MM-dd}/`로 두면 `errors/format-conversion-failed/dt=2026-10-22/` 아래에 들어간다. 파일 안의 레코드는 JSON 한 줄이고 원본이 base64로 `rawData` 필드에 들어 있는 것으로 알고 있다(문서 기준). 이 형식을 가정해 직접 만든 샘플을 jq 1.6으로 풀어 본 결과다.
+변환에 실패한 레코드는 S3의 `ErrorOutputPrefix` 경로로 간다. 앞의 구성처럼 `errors/!{firehose:error-output-type}/dt=!{timestamp:yyyy-MM-dd}/`로 두면 `errors/format-conversion-failed/dt=2026-10-22/` 아래에 들어간다.
+
+파일 안의 레코드는 JSON 한 줄이고 원본이 base64로 `rawData` 필드에 들어 있는 것으로 알고 있다(문서 기준). 이 형식을 가정해 직접 만든 샘플을 jq 1.6으로 풀어 본 결과다.
 
 ```bash
 $ jq -r '[.errorMessage, (.rawData | @base64d)] | @tsv' err.jsonl
@@ -158,7 +182,13 @@ JQ로 충분한 경우가 대부분이다. 다만 JQ 쿼리는 틀렸을 때 조
                             else "0000-00-00" end)}
 ```
 
-2행의 오프셋 입력은 주의할 점이다. `2026-10-22T00:00:03+09:00`의 앞 10글자는 `2026-10-22`이다. UTC로 바꾸면 `2026-10-21`이다. 문자열 슬라이스는 시각을 그대로 잘라 내므로 프로듀서가 보낸 시간대를 따른다. 프로듀서마다 시간대가 다르면 같은 날의 데이터가 다른 파티션으로 갈라지거나 서로 다른 날이 섞인다. 이벤트 시각을 UTC로 통일한다고 프로듀서 쪽과 약속하거나, 쿼리에서 `fromdateiso8601`로 파싱한 뒤 `strftime`으로 꺼낸다. 후자는 오프셋 표기가 있는 문자열을 못 읽는 경우가 있어서 이 문서에서는 돌려 보지 않았다.
+2행의 오프셋 입력은 주의할 점이다.
+
+`2026-10-22T00:00:03+09:00`의 앞 10글자는 `2026-10-22`이다. UTC로 바꾸면 `2026-10-21`이다.
+
+문자열 슬라이스는 시각을 그대로 잘라 내므로 프로듀서가 보낸 시간대를 따른다. 프로듀서마다 시간대가 다르면 같은 날의 데이터가 다른 파티션으로 갈라지거나 서로 다른 날이 섞인다.
+
+이벤트 시각을 UTC로 통일한다고 프로듀서 쪽과 약속하거나, 쿼리에서 `fromdateiso8601`로 파싱한 뒤 `strftime`으로 꺼낸다. 후자는 오프셋 표기가 있는 문자열을 못 읽는 경우가 있어서 이 문서에서는 돌려 보지 않았다.
 
 ### 제약과 한도
 
@@ -170,7 +200,13 @@ JQ로 충분한 경우가 대부분이다. 다만 JQ 쿼리는 틀렸을 때 조
 
 ### 파티션 키 카디널리티
 
-400개 키가 하루 종일 고르게 들어오면 활성 파티션이 최대 400개다. 문제는 이벤트 시각으로 날짜를 뽑을 때다. 위 쿼리의 `event_date`는 이벤트 안의 시각이라서, 프로듀서가 일주일 전 데이터를 재전송하거나 모바일 앱이 오프라인 로그를 한꺼번에 올리면 `(tenant_id, event_date)` 조합이 한 번에 늘어난다. 테넌트 400개에 날짜 7개면 활성 파티션이 2,800개로 뛸 수 있다. 한도 500을 한 번에 넘긴다. 이벤트 시각이 키에 들어가는 설계에서는 늦게 도착하는 데이터의 최대 지연 폭을 먼저 묻는다.
+400개 키가 하루 종일 고르게 들어오면 활성 파티션이 최대 400개다. 문제는 이벤트 시각으로 날짜를 뽑을 때다.
+
+위 쿼리의 `event_date`는 이벤트 안의 시각이라서, 프로듀서가 일주일 전 데이터를 재전송하거나 모바일 앱이 오프라인 로그를 한꺼번에 올리면 `(tenant_id, event_date)` 조합이 한 번에 늘어난다.
+
+테넌트 400개에 날짜 7개면 활성 파티션이 2,800개로 뛸 수 있다. 한도 500을 한 번에 넘긴다.
+
+이벤트 시각이 키에 들어가는 설계에서는 늦게 도착하는 데이터의 최대 지연 폭을 먼저 묻는다.
 
 ## 변환 Lambda 응답 계약
 
@@ -307,7 +343,9 @@ S3 24시간 폐기는 Direct PUT 기준으로 확인했다. PutRecord 설명에 
 
 ## Data Streams가 소스일 때
 
-소스를 Kinesis Data Streams로 하면(`DeliveryStreamType=KinesisStreamAsSource`) Firehose가 그 스트림의 소비자 하나가 된다. Enhanced Fan-Out이 아닌 공유 폴링 소비자로 계산해 둔다([Amazon Kinesis](Kinesis.md)에도 같은 내용이 있다). 샤드 읽기 한도는 초당 2MiB, 5회 `GetRecords`이고 모든 소비자가 나눠 쓴다.
+소스를 Kinesis Data Streams로 하면(`DeliveryStreamType=KinesisStreamAsSource`) Firehose가 그 스트림의 소비자 하나가 된다. Enhanced Fan-Out이 아닌 공유 폴링 소비자로 계산해 둔다([Amazon Kinesis](Kinesis.md)에도 같은 내용이 있다).
+
+샤드 읽기 한도는 초당 2MiB, 5회 `GetRecords`이고 모든 소비자가 나눠 쓴다.
 
 샤드당 쓰기가 w MiB/s이면 소비자가 하나 늘 때마다 읽는 양이 w MiB/s 늘어난다. 모든 소비자가 전부 읽기 때문이다.
 
@@ -476,7 +514,11 @@ sequenceDiagram
 - 파티션 프루닝은 도착 시각 파티션으로 하고, 정확한 일 집계는 `WHERE event_time` 조건을 같이 건다. 읽는 파티션 범위를 하루 앞뒤로 한 칸씩 넓힌다.
 - 동적 파티셔닝으로 이벤트 시각을 키로 뽑는다. 이 경우 앞에서 본 활성 파티션 폭증과 늦게 도착하는 데이터 문제를 감수한다.
 
-시간대도 챙긴다. 프리픽스는 기본 UTC다. `day=22`가 KST 기준 22일 09시부터 23일 09시까지라는 뜻이라, 한국 업무일로 읽으려면 쿼리마다 변환이 필요하다. API에는 `CustomTimeZone`(모델 설명: "UTC is the default")이 있고 Terraform에서는 `custom_time_zone = "Asia/Seoul"`이다. 이미 운영 중인 스트림에서 이 값을 바꾸면 같은 날짜 경로에 서로 다른 기준의 파일이 섞이므로, 바꿀 때는 새 프리픽스(`events_kst/`)로 같이 옮긴다.
+시간대도 챙긴다. 프리픽스는 기본 UTC다.
+
+`day=22`가 KST 기준 22일 09시부터 23일 09시까지라는 뜻이라, 한국 업무일로 읽으려면 쿼리마다 변환이 필요하다.
+
+API에는 `CustomTimeZone`(모델 설명: "UTC is the default")이 있고 Terraform에서는 `custom_time_zone = "Asia/Seoul"`이다. 이미 운영 중인 스트림에서 이 값을 바꾸면 같은 날짜 경로에 서로 다른 기준의 파일이 섞이므로, 바꿀 때는 새 프리픽스(`events_kst/`)로 같이 옮긴다.
 
 ## 설정 예제
 
