@@ -1,7 +1,7 @@
 ---
 title: Cloudflare Workers
 tags: [cloud, backend, javascript, typescript, performance]
-updated: 2026-10-01
+updated: 2027-01-02
 ---
 
 # Cloudflare Workers
@@ -42,9 +42,17 @@ flowchart TD
     BUILD --> RES
 ```
 
-콜드스타트가 거의 없는 이유는 `ISO` 단계에 있다. Cloudflare는 TLS 핸드셰이크가 진행되는 동안 해당 Worker의 isolate를 미리 띄워 둔다. 핸드셰이크에 걸리는 왕복 시간이 isolate 생성 시간을 가려 주기 때문에, 첫 요청도 핸들러 진입 시점에는 이미 준비된 상태가 된다. 다만 Worker 번들이 크고 모듈 최상위에서 무거운 초기화를 하면 이 시간이 늘어난다. 최상위에서 큰 JSON을 파싱하거나 정규식을 수백 개 컴파일하는 코드는 첫 요청마다 지연으로 나타난다.
+콜드스타트가 거의 없는 이유는 `ISO` 단계에 있다.
 
-Cache API는 두 가지를 알고 써야 한다. 첫째, `caches.default`는 요청을 받은 데이터센터의 로컬 캐시다. 도쿄 PoP에서 `put`한 항목이 서울 PoP에서 보이지 않는다. 전역으로 공유되는 값은 KV를 써야 한다. 둘째, `workers.dev` 서브도메인에서는 Cache API가 동작하지 않는다. 로컬과 `workers.dev`에서 캐시가 계속 MISS라서 코드를 의심하다가, 사실은 도메인 문제였던 경우가 흔하다.
+Cloudflare는 TLS 핸드셰이크가 진행되는 동안 해당 Worker의 isolate를 미리 띄워 둔다. 핸드셰이크에 걸리는 왕복 시간이 isolate 생성 시간을 가려 주기 때문에, 첫 요청도 핸들러 진입 시점에는 이미 준비된 상태가 된다.
+
+다만 Worker 번들이 크고 모듈 최상위에서 무거운 초기화를 하면 이 시간이 늘어난다. 최상위에서 큰 JSON을 파싱하거나 정규식을 수백 개 컴파일하는 코드는 첫 요청마다 지연으로 나타난다.
+
+Cache API는 두 가지를 알고 써야 한다. 첫째, `caches.default`는 요청을 받은 데이터센터의 로컬 캐시다.
+
+도쿄 PoP에서 `put`한 항목이 서울 PoP에서 보이지 않는다. 전역으로 공유되는 값은 KV를 써야 한다.
+
+둘째, `workers.dev` 서브도메인에서는 Cache API가 동작하지 않는다. 로컬과 `workers.dev`에서 캐시가 계속 MISS라서 코드를 의심하다가, 사실은 도메인 문제였던 경우가 흔하다.
 
 ```typescript
 export default {
@@ -466,7 +474,7 @@ DO 인스턴스는 한 위치에서만 돌아서 그 위치와 멀리 있는 요
 
 ## Service Bindings
 
-하나의 Worker에서 다른 Worker를 직접 호출하는 방식이다. `fetch()`로 공개 URL을 부르는 것과 달리, Cloudflare 내부 네트워크를 통해 전달된다. 외부 인터넷을 거치지 않아 지연시간이 거의 없고, 별도 인증도 필요 없다.
+하나의 Worker에서 다른 Worker를 직접 호출하는 방식이다. `fetch()`로 공개 URL을 부르는 것과 달리, Cloudflare 내부 네트워크로 전달된다. 외부 인터넷을 거치지 않아 지연시간이 거의 없고, 별도 인증도 필요 없다.
 
 ```toml
 # 호출하는 Worker의 wrangler.toml
@@ -609,7 +617,9 @@ sequenceDiagram
     L-->>W: 전송 완료
 ```
 
-`subrequest` 제한도 있다. Workers 하나에서 보낼 수 있는 서브요청(fetch 호출)은 무료 플랜 50개이고, 유료는 이보다 훨씬 높다(예전 문서의 1,000개에서 상향되었으니 [한도 표](https://developers.cloudflare.com/workers/platform/limits/)에서 현재 값을 확인한다). 여러 외부 API를 병렬로 호출하는 경우 `Promise.all()`을 써도 카운트는 각각 잡힌다.
+`subrequest` 제한도 있다. Workers 하나에서 보낼 수 있는 서브요청(fetch 호출)은 무료 플랜 50개이고, 유료는 이보다 훨씬 높다.
+
+유료 한도는 예전 문서의 1,000개에서 상향되었으니 [한도 표](https://developers.cloudflare.com/workers/platform/limits/)에서 현재 값을 확인한다. 여러 외부 API를 병렬로 호출하는 경우 `Promise.all()`을 써도 카운트는 각각 잡힌다.
 
 메모리 상태를 전역 변수에 저장하면 안 된다고 알려져 있지만, 실제로는 같은 Isolate가 재사용되는 동안에는 전역 상태가 유지된다. 다만 언제 새 Isolate로 전환되는지 보장이 없다. 요청 간 공유 상태가 필요하면 KV나 Durable Objects를 써야 한다.
 
@@ -628,7 +638,9 @@ sequenceDiagram
 | 배포 반영 | 수 초 ~ 수십 초 | 수 분 | 수 초 |
 | 과금 단위 | 호출 수 | 호출 수 + 실행 시간(GB-초) | 요청 수 + CPU 시간 |
 
-CloudFront Functions와 Lambda@Edge의 세부 한도는 [CloudFront Functions와 Lambda@Edge](../AWS/Network/Cloud_Front_Functions_and_Lambda_at_Edge.md)에 따로 정리했다. 두 서비스와 Workers를 CDN 전체 관점에서 비교한 내용은 [Cloudflare vs CloudFront](Cloudflare_vs_Cloud_Front.md)의 엣지 컴퓨팅 절에 있다. 여기서는 Workers 쪽에서 본다.
+CloudFront Functions와 Lambda@Edge의 세부 한도는 [CloudFront Functions와 Lambda@Edge](../AWS/Network/Cloud_Front_Functions_and_Lambda_at_Edge.md)에 따로 정리했다.
+
+두 서비스와 Workers를 CDN 전체 관점에서 비교한 내용은 [Cloudflare vs CloudFront](Cloudflare_vs_Cloud_Front.md)의 엣지 컴퓨팅 절에 있다. 여기서는 Workers 쪽에서 본다.
 
 표만으로는 어느 걸 골라야 할지 정해지지 않는다. 판단은 대체로 세 질문으로 갈린다. 외부 호출이나 저장소 조회가 필요한가, 1ms와 2MB 안에 들어가는가, 이미 AWS 계정과 IAM에 묶여 있는가.
 
@@ -655,11 +667,27 @@ flowchart TD
 
 Workers 코드를 CloudFront Functions나 Lambda@Edge로 가져가거나 반대로 가져올 때 실제로 막히는 곳은 정해져 있다. 문법 문제보다는 실행 환경이 가정하던 것이 없어서 생기는 문제다.
 
-**Node API 의존.** Workers는 `fetch`, `Request`, `Response`, `crypto.subtle`, `URL` 같은 Web 표준 API 위에 있다. Lambda@Edge의 Node.js 런타임에서는 `Buffer`, `fs`, `zlib`, `https`, AWS SDK를 쓴다. 반대 방향이 더 아프다. Lambda@Edge 코드가 `sharp`로 이미지를 리사이즈하거나 `fs`로 임시 파일을 쓰고 있으면 Workers로 옮길 수 없다. `nodejs_compat` 플래그를 켜면 `Buffer`, `crypto`, `stream` 일부가 동작하지만 소켓을 쓰는 `net`이나 네이티브 애드온은 안 된다. 이미지 변환은 Workers에서 직접 하지 않고 Cloudflare 이미지 변환 기능에 넘기는 식으로 구조를 바꿔야 한다. CloudFront 쪽 구현은 [CDN 적응형 썸네일](../AWS/Network/CDN_Adaptive_Thumbnail.md)에 있다.
+**Node API 의존.** Workers는 `fetch`, `Request`, `Response`, `crypto.subtle`, `URL` 같은 Web 표준 API 위에 있다. Lambda@Edge의 Node.js 런타임에서는 `Buffer`, `fs`, `zlib`, `https`, AWS SDK를 쓴다.
 
-CloudFront Functions로 내려갈 때는 의존성이 더 줄어든다. `require`와 `import`가 없고 `fetch`도 없다. npm 패키지를 번들해서 올리는 방식 자체를 못 쓰고, 함수 하나에 순수 JavaScript만 넣는다. JWT 서명 검증처럼 라이브러리에 기대던 코드는 런타임이 제공하는 해시·HMAC 모듈로 다시 써야 하고, 그 코드가 1ms 안에 끝나는지는 콘솔 테스트 탭에서 실행 시간을 직접 재 봐야 안다.
+반대 방향이 더 아프다. Lambda@Edge 코드가 `sharp`로 이미지를 리사이즈하거나 `fs`로 임시 파일을 쓰고 있으면 Workers로 옮길 수 없다.
 
-**서브요청 제한.** Workers에서는 `fetch`를 여러 번 부르는 코드가 흔하다. 인증 서버 호출, 설정 조회, 오리진 호출이 한 요청 안에 들어간다. CloudFront Functions로 옮기면 이 호출이 전부 사라져야 한다. 설정 조회는 KeyValueStore 같은 읽기 전용 저장소로 바꾸고, 인증 서버 호출은 서명 검증으로 대체하는 식이다. Lambda@Edge로 옮길 때는 호출 자체는 가능하지만, viewer 이벤트의 5초 제한 안에서 리전 왕복이 붙는다. 사용자는 한국인데 Lambda@Edge가 다른 리전에서 돌고, 거기서 다시 서울 리전의 API를 부르면 왕복이 두 번 생긴다. Workers에서 서비스 바인딩으로 수 ms 걸리던 호출이 Lambda@Edge에서는 수십~수백 ms로 늘어난다.
+`nodejs_compat` 플래그를 켜면 `Buffer`, `crypto`, `stream` 일부가 동작하지만 소켓을 쓰는 `net`이나 네이티브 애드온은 안 된다.
+
+이미지 변환은 Workers에서 직접 하지 않고 Cloudflare 이미지 변환 기능에 넘기는 식으로 구조를 바꿔야 한다. CloudFront 쪽 구현은 [CDN 적응형 썸네일](../AWS/Network/CDN_Adaptive_Thumbnail.md)에 있다.
+
+CloudFront Functions로 내려갈 때는 의존성이 더 줄어든다. `require`와 `import`가 없고 `fetch`도 없다.
+
+npm 패키지를 번들해서 올리는 방식 자체를 못 쓰고, 함수 하나에 순수 JavaScript만 넣는다.
+
+JWT 서명 검증처럼 라이브러리에 기대던 코드는 런타임이 제공하는 해시·HMAC 모듈로 다시 써야 하고, 그 코드가 1ms 안에 끝나는지는 콘솔 테스트 탭에서 실행 시간을 직접 재 봐야 안다.
+
+**서브요청 제한.** Workers에서는 `fetch`를 여러 번 부르는 코드가 흔하다. 인증 서버 호출, 설정 조회, 오리진 호출이 한 요청 안에 들어간다.
+
+CloudFront Functions로 옮기면 이 호출이 전부 사라져야 한다. 설정 조회는 KeyValueStore 같은 읽기 전용 저장소로 바꾸고, 인증 서버 호출은 서명 검증으로 대체하는 식이다.
+
+Lambda@Edge로 옮길 때는 호출 자체는 가능하지만, viewer 이벤트의 5초 제한 안에서 리전 왕복이 붙는다.
+
+사용자는 한국인데 Lambda@Edge가 다른 리전에서 돌고, 거기서 다시 서울 리전의 API를 부르면 왕복이 두 번 생긴다. Workers에서 서비스 바인딩으로 수 ms 걸리던 호출이 Lambda@Edge에서는 수십~수백 ms로 늘어난다.
 
 반대로 Lambda@Edge에서 Workers로 갈 때는 AWS SDK 호출이 문제다. DynamoDB를 SDK로 부르던 코드는 Workers에서 SDK 번들 크기와 Node 의존 때문에 그대로 안 돌아가는 경우가 많다. HTTP로 직접 SigV4 서명을 만들어 부르거나, 데이터를 KV·D1로 옮겨야 한다. 데이터 이전은 코드 수정보다 훨씬 큰 일이다.
 
@@ -686,7 +714,9 @@ flowchart LR
     LES -->|"이전 시 확인"| CFS
 ```
 
-Workers의 128MB는 요청 하나가 아니라 isolate 하나에 걸린다. 같은 isolate가 여러 요청을 동시에 처리하기 때문에, 요청마다 50MB짜리 응답을 `await response.arrayBuffer()`로 통째로 읽으면 동시 요청 몇 개에서 메모리 한도에 걸려 isolate가 종료된다. 스트리밍(`response.body`를 그대로 통과)으로 쓰는 코드였다면 문제가 없는데, Lambda@Edge에서 버퍼링 방식으로 짠 코드를 그대로 옮기면 여기서 터진다. 증상은 간헐적으로 나오는 1102 오류다.
+Workers의 128MB는 요청 하나가 아니라 isolate 하나에 걸린다. 같은 isolate가 여러 요청을 동시에 처리하기 때문에, 요청마다 50MB짜리 응답을 `await response.arrayBuffer()`로 통째로 읽으면 동시 요청 몇 개에서 메모리 한도에 걸려 isolate가 종료된다.
+
+스트리밍(`response.body`를 그대로 통과)으로 쓰는 코드였다면 문제가 없는데, Lambda@Edge에서 버퍼링 방식으로 짠 코드를 그대로 옮기면 여기서 터진다. 증상은 간헐적으로 나오는 1102 오류다.
 
 Lambda@Edge는 반대 방향으로 한도가 있다. origin 이벤트에서 생성한 응답 본문은 1MB까지이고, 이 값은 base64 인코딩 이후 크기라서 원본 이미지 기준으로는 700KB대에서 막힌다. Workers에서 응답 크기 제한 없이 스트리밍하던 코드를 옮기면 큰 응답에서 CloudFront가 오류를 반환한다.
 
@@ -694,7 +724,11 @@ Lambda@Edge는 반대 방향으로 한도가 있다. origin 이벤트에서 생�
 
 ## Workers 요금 모델의 함정
 
-Workers 요금은 요청 수와 CPU 시간 두 축으로 나온다. 유료 플랜은 월 $5가 기본이고, 여기에 요청 1,000만 건과 CPU 3,000만 ms가 포함된다. 초과분은 요청 100만 건당 $0.30, CPU 100만 ms당 $0.02다. 무료 플랜은 하루 10만 요청이다. 최신 단가는 [Workers 요금 페이지](https://developers.cloudflare.com/workers/platform/pricing/)에서 확인한다.
+Workers 요금은 요청 수와 CPU 시간 두 축으로 나온다. 유료 플랜은 월 $5가 기본이고, 여기에 요청 1,000만 건과 CPU 3,000만 ms가 포함된다.
+
+초과분은 요청 100만 건당 $0.30, CPU 100만 ms당 $0.02다. 무료 플랜은 하루 10만 요청이다.
+
+최신 단가는 [Workers 요금 페이지](https://developers.cloudflare.com/workers/platform/pricing/)에서 확인한다.
 
 월 1억 요청에서 요청당 평균 CPU 시간이 5ms인 경우와 50ms인 경우를 계산하면 차이가 보인다.
 
@@ -707,7 +741,11 @@ Workers 요금은 요청 수와 CPU 시간 두 축으로 나온다. 유료 플�
 
 실제로 자주 놓치는 함정은 이렇다.
 
-**정적 파일 요청도 전부 과금된다.** 라우트를 `example.com/*`로 걸면 이미지, CSS, JS까지 Worker를 거친다. 캐시 HIT여도 Worker가 먼저 실행되니 요청 수에 잡힌다. 페이지 하나에 정적 자산이 40개면 사용자 한 명이 Worker를 41번 호출한다. 라우트를 `example.com/api/*`처럼 좁히고 정적 경로는 Worker를 타지 않게 한다. 정적 사이트라면 [Cloudflare Pages](Cloudflare_Pages.md)가 더 맞다.
+**정적 파일 요청도 전부 과금된다.** 라우트를 `example.com/*`로 걸면 이미지, CSS, JS까지 Worker를 거친다.
+
+캐시 HIT여도 Worker가 먼저 실행되니 요청 수에 잡힌다. 페이지 하나에 정적 자산이 40개면 사용자 한 명이 Worker를 41번 호출한다.
+
+라우트를 `example.com/api/*`처럼 좁히고 정적 경로는 Worker를 타지 않게 한다. 정적 사이트라면 [Cloudflare Pages](Cloudflare_Pages.md)가 더 맞다.
 
 **`waitUntil` 안의 CPU도 CPU 시간이다.** 응답을 먼저 보내고 뒤에서 로그를 직렬화하거나 분석 이벤트를 만드는 작업은 사용자 지연에는 안 보이지만 CPU 시간으로는 그대로 합산된다. 지연 지표가 좋아졌다고 비용이 같이 내려가지 않는다.
 
@@ -715,7 +753,11 @@ Workers 요금은 요청 수와 CPU 시간 두 축으로 나온다. 유료 플�
 
 **저장소는 따로 과금된다.** 위 계산에는 KV 읽기·쓰기, Durable Objects 요청과 지속 시간, D1 행 읽기·쓰기가 들어 있지 않다. 엣지에서 카운터를 Durable Object로 처리하면 요청마다 DO 호출이 추가되고, 이 비용이 Worker 비용보다 큰 경우가 있다. Worker 비용만 보고 CloudFront Functions 대비 싸다고 결론 내리면 월말에 어긋난다.
 
-**비교 상대에 따라 결론이 뒤집힌다.** CloudFront Functions는 호출당 단가가 가장 낮지만 1ms 안에 끝나는 로직만 올라간다. 그 범위 안이면 Workers보다 CloudFront Functions가 싸다. 외부 호출이 있는 로직이면 Lambda@Edge가 비교 대상이고, 이때는 대기 시간이 과금되지 않는 Workers가 유리해지는 구간이 있다. 어느 구간인지는 평균 CPU 시간과 평균 대기 시간을 실제로 재 봐야 나온다.
+**비교 상대에 따라 결론이 뒤집힌다.** CloudFront Functions는 호출당 단가가 가장 낮지만 1ms 안에 끝나는 로직만 올라간다.
+
+그 범위 안이면 Workers보다 CloudFront Functions가 싸다. 외부 호출이 있는 로직이면 Lambda@Edge가 비교 대상이고, 이때는 대기 시간이 과금되지 않는 Workers가 유리해지는 구간이 있다.
+
+어느 구간인지는 평균 CPU 시간과 평균 대기 시간을 실제로 재 봐야 나온다.
 
 ## 관련 문서
 
